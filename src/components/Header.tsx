@@ -10,6 +10,7 @@ import {
   Mail,
   MousePointer2,
   Music2,
+  PictureInPicture2,
   Settings2,
   Sun,
   Upload,
@@ -38,6 +39,8 @@ export function Header() {
   const toggleTheme = useThemeStore((s) => s.toggleTheme);
   const blobCursorEnabled = useThemeStore((s) => s.blobCursorEnabled);
   const toggleBlobCursor = useThemeStore((s) => s.toggleBlobCursor);
+  const miniTimerOnMinimize = useThemeStore((s) => s.miniTimerOnMinimize);
+  const toggleMiniTimerOnMinimize = useThemeStore((s) => s.toggleMiniTimerOnMinimize);
 
   const isMuted = useAudioStore((s) => s.isMuted);
   const isEngineActive = useAudioStore((s) => s.isEngineActive);
@@ -339,6 +342,35 @@ export function Header() {
                 <span
                   className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
                     blobCursorEnabled ? 'translate-x-[17px]' : 'translate-x-[2px]'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Minimize to floating mini-timer toggle */}
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <PictureInPicture2 className="h-4 w-4 text-[var(--accent-primary)] shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-[var(--text-primary)]">Đồng hồ nổi khi thu nhỏ</p>
+                  <p className="text-[11px] text-[var(--text-muted)] truncate">Thu xuống thanh tác vụ &amp; hiện đồng hồ nổi</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={miniTimerOnMinimize}
+                aria-label="Đồng hồ nổi khi thu nhỏ"
+                onClick={toggleMiniTimerOnMinimize}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                  miniTimerOnMinimize
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-surface)]'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
+                    miniTimerOnMinimize ? 'translate-x-[17px]' : 'translate-x-[2px]'
                   }`}
                 />
               </button>

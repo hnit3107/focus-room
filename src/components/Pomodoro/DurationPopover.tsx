@@ -191,7 +191,10 @@ export function DurationPopover({ isOpen, onClose, anchorRef }: DurationPopoverP
       {/* Chime selector + preview */}
       <div className="mt-3 border-t border-[var(--border-subtle)] pt-3">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-[var(--text-primary)]">Kiểu chuông dịu</span>
+          <div>
+            <span className="text-xs font-medium text-[var(--text-primary)] block">Kiểu chuông báo</span>
+            <span className="text-[10px] text-[var(--text-muted)]">Hết giờ sẽ reo liên tục tới khi bạn bấm tắt.</span>
+          </div>
           <button
             type="button"
             onClick={() => previewChime(chimeStyle)}

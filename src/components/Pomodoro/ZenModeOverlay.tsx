@@ -1,4 +1,4 @@
-import { Minimize2, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { BellOff, BellRing, Minimize2, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { MODE_LABELS, usePomodoroStore } from '../../stores/usePomodoroStore';
 import { useAudioStore } from '../../stores/useAudioStore';
 import { formatTimer } from '../../utils/format';
@@ -11,6 +11,9 @@ export function ZenModeOverlay() {
   const status = usePomodoroStore((s) => s.status);
   const durations = usePomodoroStore((s) => s.durations);
   const remainingMs = usePomodoroStore((s) => s.remainingMs);
+  const alarmRinging = usePomodoroStore((s) => s.alarmRinging);
+  const alarmMessage = usePomodoroStore((s) => s.alarmMessage);
+  const stopAlarm = usePomodoroStore((s) => s.stopAlarm);
   const start = usePomodoroStore((s) => s.start);
   const pause = usePomodoroStore((s) => s.pause);
   const reset = usePomodoroStore((s) => s.reset);
@@ -110,6 +113,24 @@ export function ZenModeOverlay() {
       </div>
 
       {/* Controls */}
+      {alarmRinging && (
+        <div
+          role="alert"
+          className="mt-6 flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-[var(--accent-danger)]/60 bg-[var(--accent-danger-soft)] px-4 py-2.5 text-[var(--accent-danger)] animate-pulse"
+        >
+          <BellRing className="h-4 w-4 shrink-0" />
+          <span className="text-sm font-semibold">{alarmMessage ?? 'Hết giờ!'}</span>
+          <button
+            type="button"
+            onClick={stopAlarm}
+            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[var(--accent-danger)] px-3 text-xs font-semibold text-white cursor-pointer"
+          >
+            <BellOff className="h-3.5 w-3.5" />
+            <span>Tắt chuông</span>
+          </button>
+        </div>
+      )}
+
       <div className="mt-7 flex items-center gap-3">
         {status === 'running' ? (
           <button

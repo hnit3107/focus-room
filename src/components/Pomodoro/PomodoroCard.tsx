@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  BellOff,
+  BellRing,
   CheckCircle2,
   Maximize2,
   Pause,
+  PictureInPicture2,
   Play,
   RotateCcw,
   SlidersHorizontal,
@@ -11,6 +14,7 @@ import {
 import type { PomodoroMode } from '../../types';
 import { MODE_LABELS, usePomodoroStore } from '../../stores/usePomodoroStore';
 import { formatTimer } from '../../utils/format';
+import { openWebMiniTimer } from '../../utils/webMiniTimer';
 import { DurationPopover } from './DurationPopover';
 import { PinnedNoteBanner } from './PinnedNoteBanner';
 import { GlidingHighlightGroup } from '../UI/GlidingHighlightGroup';
@@ -25,6 +29,9 @@ export function PomodoroCard() {
   const durations = usePomodoroStore((s) => s.durations);
   const remainingMs = usePomodoroStore((s) => s.remainingMs);
   const lastNotice = usePomodoroStore((s) => s.lastNotice);
+  const alarmRinging = usePomodoroStore((s) => s.alarmRinging);
+  const alarmMessage = usePomodoroStore((s) => s.alarmMessage);
+  const stopAlarm = usePomodoroStore((s) => s.stopAlarm);
   const completedFocusCount = usePomodoroStore((s) => s.completedFocusCount);
   const cyclesBeforeLongBreak = usePomodoroStore((s) => s.cyclesBeforeLongBreak);
   const setCompletedFocusCount = usePomodoroStore((s) => s.setCompletedFocusCount);
@@ -40,7 +47,20 @@ export function PomodoroCard() {
   const getElapsedFocusMs = usePomodoroStore((s) => s.getElapsedFocusMs);
 
   const [popoverOpen, setPopoverOpen] = useState(false);
+  const [miniHint, setMiniHint] = useState<string | null>(null);
   const settingsBtnRef = useRef<HTMLButtonElement>(null);
+
+  const handleEnterMiniMode = async () => {
+    setMiniHint(null);
+    if (window.desktopApp?.isDesktop && window.desktopApp.enterBackgroundMiniMode) {
+      window.desktopApp.enterBackgroundMiniMode();
+      return;
+    }
+    const res = await openWebMiniTimer();
+    if (!res.ok && res.reason) {
+      setMiniHint(res.reason);
+    }
+  };
 
   useEffect(() => {
     if (status !== 'running') return;
@@ -61,7 +81,9 @@ export function PomodoroCard() {
   const timeText = formatTimer(remainingMs);
 
   useEffect(() => {
-    if (status === 'running') {
+    if (alarmRinging) {
+      document.title = `🔔 Hết giờ! • ${BASE_TITLE}`;
+    } else if (status === 'running') {
       document.title = `${timeText} • ${MODE_LABELS[mode]}`;
     } else if (status === 'paused') {
       document.title = `⏸ ${timeText} • ${MODE_LABELS[mode]}`;
@@ -71,7 +93,7 @@ export function PomodoroCard() {
     return () => {
       document.title = BASE_TITLE;
     };
-  }, [status, timeText, mode]);
+  }, [alarmRinging, status, timeText, mode]);
 
   const totalMs = Math.max(1, durations[mode]) * 60_000;
   const progress = Math.max(0, Math.min(1, 1 - remainingMs / totalMs));
@@ -127,6 +149,16 @@ export function PomodoroCard() {
         </GlidingHighlightGroup>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => void handleEnterMiniMode()}
+            aria-label="Thu gọn thành đồng hồ nổi"
+            title="Chạy nền & hiện đồng hồ nổi"
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+          >
+            <PictureInPicture2 className="h-4 w-4" strokeWidth={1.85} />
+          </button>
+
           <button
             type="button"
             onClick={() => setZenOpen(true)}
@@ -334,6 +366,52 @@ export function PomodoroCard() {
           )}
         </GlidingHighlightGroup>
       </div>
+
+      {alarmRinging && (
+        <div
+          data-testid="alarm-ringing-banner"
+          role="alert"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-danger)]/60 bg-[var(--accent-danger-soft)] px-4 py-3 text-[var(--accent-danger)] animate-pulse"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BellRing className="h-5 w-5 shrink-0" strokeWidth={2} />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold leading-snug">
+                {alarmMessage ?? 'Hết giờ! Chuông đang reo liên tục'}
+              </p>
+              <p className="text-xs opacity-90">
+                Nhấn &ldquo;Tắt chuông&rdquo; hoặc phím Esc để dừng nhắc nhở
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="stop-alarm-btn"
+            onClick={stopAlarm}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-danger)] px-3.5 text-xs font-semibold text-white shadow-sm hover:opacity-92 cursor-pointer"
+          >
+            <BellOff className="h-3.5 w-3.5" strokeWidth={2} />
+            <span>Tắt chuông</span>
+          </button>
+        </div>
+      )}
+
+      {miniHint && (
+        <div
+          role="status"
+          className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--accent-primary-soft)] px-3.5 py-2.5 text-xs text-[var(--accent-primary)]"
+        >
+          <span className="font-medium leading-snug">{miniHint}</span>
+          <button
+            type="button"
+            onClick={() => setMiniHint(null)}
+            aria-label="Ẩn gợi ý"
+            className="rounded-lg p-1 hover:bg-black/10 cursor-pointer shrink-0"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {lastNotice && (
         <div

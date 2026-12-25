@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { useThemeStore } from './stores/useThemeStore';
-import { usePomodoroStore } from './stores/usePomodoroStore';
+import { MODE_LABELS, usePomodoroStore } from './stores/usePomodoroStore';
 import { useAudioStore } from './stores/useAudioStore';
+import { formatTimer } from './utils/format';
 import { subscribeStoresForCloudSync, useAuthStore } from './stores/useAuthStore';
 import { Header } from './components/Header';
 import { Footer } from './components/Footer';
@@ -27,10 +28,61 @@ function isTypingTarget(target: EventTarget | null): boolean {
 
 export function App() {
   const theme = useThemeStore((s) => s.theme);
+  const miniTimerOnMinimize = useThemeStore((s) => s.miniTimerOnMinimize);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  // Bridge timer & alarm state with native Electron floating mini-timer & System Tray
+  useEffect(() => {
+    const desktop = window.desktopApp;
+    if (!desktop?.isDesktop) return;
+
+    const pushState = () => {
+      const pomo = usePomodoroStore.getState();
+      const currentTheme = useThemeStore.getState().theme;
+      const totalMs = Math.max(1, pomo.durations[pomo.mode]) * 60_000;
+      const progress = Math.max(0, Math.min(1, 1 - pomo.remainingMs / totalMs));
+      desktop.syncTimerState?.({
+        timeText: formatTimer(pomo.remainingMs),
+        mode: pomo.mode,
+        modeLabel: MODE_LABELS[pomo.mode],
+        status: pomo.status,
+        progress,
+        alarmRinging: pomo.alarmRinging,
+        alarmMessage: pomo.alarmMessage,
+        theme: currentTheme,
+      });
+    };
+
+    const unsubCmd = desktop.onMiniCommand?.((cmd) => {
+      const pomo = usePomodoroStore.getState();
+      if (cmd === 'stopAlarm') {
+        pomo.stopAlarm();
+      } else if (cmd === 'togglePlay') {
+        if (pomo.alarmRinging) pomo.stopAlarm();
+        else if (pomo.status === 'running') pomo.pause();
+        else pomo.start();
+      } else if (cmd === 'reset') {
+        pomo.reset();
+      }
+    });
+
+    const unsubPomo = usePomodoroStore.subscribe(pushState);
+    const unsubTheme = useThemeStore.subscribe(pushState);
+    pushState();
+
+    return () => {
+      unsubCmd?.();
+      unsubPomo();
+      unsubTheme();
+    };
+  }, []);
+
+  useEffect(() => {
+    window.desktopApp?.setMinimizeToMiniTimer?.(miniTimerOnMinimize);
+  }, [miniTimerOnMinimize]);
 
   // Initialize Supabase Auth session + debounced cloud sync subscriptions
   useEffect(() => {
@@ -50,6 +102,10 @@ export function App() {
       const authState = useAuthStore.getState();
 
       if (e.key === 'Escape') {
+        if (usePomodoroStore.getState().alarmRinging) {
+          usePomodoroStore.getState().stopAlarm();
+          return;
+        }
         if (authState.modalOpen) {
           authState.setModalOpen(false);
           return;

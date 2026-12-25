@@ -44,6 +44,8 @@ class AmbientAudioEngine {
   private analyserData: Float32Array<ArrayBuffer> | null = null;
   private bundles: Record<SoundChannelId, ChannelBundle> | null = null;
   private lastPayload: AudioSyncPayload | null = null;
+  private alarmTimer: number | null = null;
+  private alarmBus: GainNode | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -167,14 +169,19 @@ class AmbientAudioEngine {
     this.applyPayload(payload);
   }
 
-  public playCompletionChime(style: ChimeStyle = 'bowl'): void {
+  public playCompletionChime(
+    style: ChimeStyle = 'bowl',
+    options?: { gainLevel?: number; targetNode?: AudioNode },
+  ): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.compressor) return;
 
     const now = ctx.currentTime;
+    const gainLevel = options?.gainLevel ?? 0.34;
+    const dest = options?.targetNode ?? this.compressor;
     const chimeGain = ctx.createGain();
-    chimeGain.gain.setValueAtTime(0.34, now);
-    chimeGain.connect(this.compressor);
+    chimeGain.gain.setValueAtTime(gainLevel, now);
+    chimeGain.connect(dest);
 
     if (style === 'piano') {
       const lp = ctx.createBiquadFilter();
@@ -275,6 +282,61 @@ class AmbientAudioEngine {
 
     strikeBell(now + 0.02, 1);
     strikeBell(now + 0.65, 0.72);
+  }
+
+  public startCompletionAlarm(style: ChimeStyle = 'bowl'): void {
+    this.stopCompletionAlarm();
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+
+    const bus = ctx.createGain();
+    bus.gain.setValueAtTime(1, ctx.currentTime);
+    bus.connect(this.compressor);
+    this.alarmBus = bus;
+
+    const ring = () => {
+      if (this.alarmBus !== bus || !this.ctx) return;
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      this.playCompletionChime(style, { gainLevel: 0.56, targetNode: bus });
+    };
+
+    ring();
+
+    const intervalMs = style === 'wood' ? 1800 : style === 'piano' ? 2400 : 2600;
+    this.alarmTimer = window.setInterval(ring, intervalMs);
+  }
+
+  public stopCompletionAlarm(): void {
+    if (this.alarmTimer !== null) {
+      window.clearInterval(this.alarmTimer);
+      this.alarmTimer = null;
+    }
+
+    const bus = this.alarmBus;
+    this.alarmBus = null;
+    if (!bus || !this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    try {
+      bus.gain.cancelScheduledValues(now);
+      bus.gain.setValueAtTime(Math.max(0.0001, bus.gain.value), now);
+      bus.gain.exponentialRampToValueAtTime(0.0001, now + 0.04);
+      window.setTimeout(() => {
+        try {
+          bus.disconnect();
+        } catch {
+          // Ignore disconnect errors if context closed
+        }
+      }, 60);
+    } catch {
+      try {
+        bus.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
   }
 
   public getDiagnostics(): AudioDiagnostics {

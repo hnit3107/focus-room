@@ -5,9 +5,11 @@ import type { ThemeMode } from '../types';
 interface ThemeState {
   theme: ThemeMode;
   blobCursorEnabled: boolean;
+  miniTimerOnMinimize: boolean;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
   toggleBlobCursor: () => void;
+  toggleMiniTimerOnMinimize: () => void;
 }
 
 export const useThemeStore = create<ThemeState>()(
@@ -15,6 +17,7 @@ export const useThemeStore = create<ThemeState>()(
     (set) => ({
       theme: 'dark',
       blobCursorEnabled: true,
+      miniTimerOnMinimize: true,
       toggleTheme: () =>
         set((state) => {
           const next: ThemeMode = state.theme === 'dark' ? 'light' : 'dark';
@@ -23,6 +26,8 @@ export const useThemeStore = create<ThemeState>()(
       setTheme: (theme) => set({ theme }),
       toggleBlobCursor: () =>
         set((state) => ({ blobCursorEnabled: !state.blobCursorEnabled })),
+      toggleMiniTimerOnMinimize: () =>
+        set((state) => ({ miniTimerOnMinimize: !state.miniTimerOnMinimize })),
     }),
     {
       name: 'focus-room:theme',
@@ -36,6 +41,8 @@ export const useThemeStore = create<ThemeState>()(
           ...saved,
           blobCursorEnabled:
             typeof saved.blobCursorEnabled === 'boolean' ? saved.blobCursorEnabled : true,
+          miniTimerOnMinimize:
+            typeof saved.miniTimerOnMinimize === 'boolean' ? saved.miniTimerOnMinimize : true,
         };
       },
     },

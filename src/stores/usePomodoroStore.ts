@@ -40,6 +40,8 @@ interface PomodoroState {
   runStartedAt: number | null;
   lastNotice: string | null;
   zenOpen: boolean;
+  alarmRinging: boolean;
+  alarmMessage: string | null;
 
   setMode: (mode: PomodoroMode) => void;
   setDuration: (mode: PomodoroMode, minutes: number) => void;
@@ -48,6 +50,7 @@ interface PomodoroState {
   setAutoAdvance: (value: boolean) => void;
   setChimeStyle: (style: ChimeStyle) => void;
   previewChime: (style: ChimeStyle) => void;
+  stopAlarm: () => void;
   setZenOpen: (open: boolean) => void;
   toggleZen: () => void;
   start: () => void;
@@ -95,8 +98,13 @@ export const usePomodoroStore = create<PomodoroState>()(
       runStartedAt: null,
       lastNotice: null,
       zenOpen: false,
+      alarmRinging: false,
+      alarmMessage: null,
 
       setMode: (mode) => {
+        if (get().alarmRinging) {
+          ambientAudioEngine.stopCompletionAlarm();
+        }
         const { durations } = get();
         set({
           mode,
@@ -106,6 +114,8 @@ export const usePomodoroStore = create<PomodoroState>()(
           accumulatedFocusMs: 0,
           runStartedAt: null,
           lastNotice: null,
+          alarmRinging: false,
+          alarmMessage: null,
         });
       },
 
@@ -142,7 +152,16 @@ export const usePomodoroStore = create<PomodoroState>()(
       setChimeStyle: (style) => set({ chimeStyle: style }),
 
       previewChime: (style) => {
+        if (get().alarmRinging) {
+          ambientAudioEngine.stopCompletionAlarm();
+          set({ alarmRinging: false, alarmMessage: null });
+        }
         ambientAudioEngine.playCompletionChime(style);
+      },
+
+      stopAlarm: () => {
+        ambientAudioEngine.stopCompletionAlarm();
+        set({ alarmRinging: false, alarmMessage: null });
       },
 
       setZenOpen: (open) => set({ zenOpen: open }),
@@ -152,7 +171,15 @@ export const usePomodoroStore = create<PomodoroState>()(
       start: () => {
         ambientAudioEngine.unlock();
         const current = get();
-        if (current.status === 'running') return;
+        if (current.alarmRinging) {
+          ambientAudioEngine.stopCompletionAlarm();
+        }
+        if (current.status === 'running') {
+          if (current.alarmRinging) {
+            set({ alarmRinging: false, alarmMessage: null });
+          }
+          return;
+        }
         const now = Date.now();
         const baseRemaining =
           current.remainingMs > 0 ? current.remainingMs : modeMs(current.durations, current.mode);
@@ -162,6 +189,8 @@ export const usePomodoroStore = create<PomodoroState>()(
           endTime: now + baseRemaining,
           runStartedAt: current.mode === 'focus' ? now : null,
           lastNotice: null,
+          alarmRinging: false,
+          alarmMessage: null,
         });
       },
 
@@ -184,6 +213,9 @@ export const usePomodoroStore = create<PomodoroState>()(
       },
 
       reset: () => {
+        if (get().alarmRinging) {
+          ambientAudioEngine.stopCompletionAlarm();
+        }
         const { durations, mode } = get();
         set({
           status: 'idle',
@@ -191,6 +223,8 @@ export const usePomodoroStore = create<PomodoroState>()(
           endTime: null,
           accumulatedFocusMs: 0,
           runStartedAt: null,
+          alarmRinging: false,
+          alarmMessage: null,
         });
       },
 
@@ -199,6 +233,9 @@ export const usePomodoroStore = create<PomodoroState>()(
         if (current.mode !== 'focus') return;
         const elapsedMs = current.getElapsedFocusMs();
         if (elapsedMs < 60_000) return;
+        if (current.alarmRinging) {
+          ambientAudioEngine.stopCompletionAlarm();
+        }
 
         const recordedMinutes = Math.max(1, Math.floor(elapsedMs / 60_000));
         useHistoryStore.getState().recordSession(recordedMinutes);
@@ -223,6 +260,8 @@ export const usePomodoroStore = create<PomodoroState>()(
           pinnedNoteId: nextPinnedId,
           completedFocusCount: (current.completedFocusCount + 1) % cycleLen,
           lastNotice: `Đã lưu ${recordedMinutes} phút tập trung vào nhật ký.${completedGoalNotice}`,
+          alarmRinging: false,
+          alarmMessage: null,
         });
       },
 
@@ -237,7 +276,7 @@ export const usePomodoroStore = create<PomodoroState>()(
           return;
         }
 
-        ambientAudioEngine.playCompletionChime(current.chimeStyle);
+        ambientAudioEngine.startCompletionAlarm(current.chimeStyle);
 
         if (current.mode === 'focus') {
           const elapsedMs =
@@ -260,7 +299,7 @@ export const usePomodoroStore = create<PomodoroState>()(
           const nextBreakMode: PomodoroMode = nextCount % cycleLen === 0 ? 'longBreak' : 'shortBreak';
           const wrappedCount = nextCount % cycleLen;
           const notice = `Hoàn thành phiên tập trung (${recordedMinutes} phút)!${completedGoalNotice}`;
-          trySendBrowserNotification('Phòng Học Nhỏ', notice);
+          trySendBrowserNotification('Phòng Học Nhỏ • Hết giờ!', notice);
 
           if (current.autoAdvance) {
             const nextMs = modeMs(current.durations, nextBreakMode);
@@ -274,6 +313,8 @@ export const usePomodoroStore = create<PomodoroState>()(
               pinnedNoteId: nextPinnedId,
               completedFocusCount: wrappedCount,
               lastNotice: `${notice} Tự chuyển sang ${MODE_LABELS[nextBreakMode].toLowerCase()}.`,
+              alarmRinging: true,
+              alarmMessage: `Hoàn thành phiên tập trung (${recordedMinutes} phút)!`,
             });
           } else {
             set({
@@ -285,11 +326,13 @@ export const usePomodoroStore = create<PomodoroState>()(
               pinnedNoteId: nextPinnedId,
               completedFocusCount: wrappedCount,
               lastNotice: `${notice} Đã ghi vào nhật ký.`,
+              alarmRinging: true,
+              alarmMessage: `Hoàn thành phiên tập trung (${recordedMinutes} phút)!`,
             });
           }
         } else {
-          const notice = `Hết giờ ${MODE_LABELS[current.mode].toLowerCase()}.`;
-          trySendBrowserNotification('Phòng Học Nhỏ', notice);
+          const notice = `Hết giờ ${MODE_LABELS[current.mode].toLowerCase()}!`;
+          trySendBrowserNotification('Phòng Học Nhỏ • Hết giờ!', notice);
 
           if (current.autoAdvance) {
             const nextMs = modeMs(current.durations, 'focus');
@@ -301,6 +344,8 @@ export const usePomodoroStore = create<PomodoroState>()(
               accumulatedFocusMs: 0,
               runStartedAt: now,
               lastNotice: `${notice} Tự bắt đầu phiên tập trung mới.`,
+              alarmRinging: true,
+              alarmMessage: notice,
             });
           } else {
             set({
@@ -310,6 +355,8 @@ export const usePomodoroStore = create<PomodoroState>()(
               accumulatedFocusMs: 0,
               runStartedAt: null,
               lastNotice: `${notice} Sẵn sàng quay lại tập trung.`,
+              alarmRinging: true,
+              alarmMessage: notice,
             });
           }
         }
@@ -370,6 +417,8 @@ export const usePomodoroStore = create<PomodoroState>()(
               : 0,
           remainingMs: modeMs(durations, current.mode),
           zenOpen: false,
+          alarmRinging: false,
+          alarmMessage: null,
         };
       },
     },
