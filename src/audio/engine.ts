@@ -1,0 +1,303 @@
+import type { ChimeStyle, SoundChannelId, SoundChannelState } from '../types';
+import { RainSynth } from './rainSynth';
+import { CafeSynth } from './cafeSynth';
+import { KeyboardSynth } from './keyboardSynth';
+import { FireplaceSynth } from './fireplaceSynth';
+import { NightSynth } from './nightSynth';
+import { FanSynth } from './fanSynth';
+
+interface ChannelBundle {
+  gain: GainNode;
+  synth: RainSynth | CafeSynth | KeyboardSynth | FireplaceSynth | NightSynth | FanSynth;
+}
+
+export interface AudioSyncPayload {
+  channels: Record<SoundChannelId, SoundChannelState>;
+  masterVolume: number;
+  isMuted: boolean;
+  engineActive: boolean;
+}
+
+export interface AudioDiagnostics {
+  state: AudioContextState | 'uninitialized';
+  rms: number;
+  peak: number;
+}
+
+declare global {
+  interface Window {
+    __focusRoomAudioDiagnostics?: () => AudioDiagnostics;
+  }
+}
+
+const MASTER_CEILING = 0.85;
+
+/**
+ * Singleton offline Web Audio API engine (6 procedural synths + 3 completion chimes).
+ * Graph: [Synth] -> [Channel Gain] -> [Master Gain] -> [DynamicsCompressor] -> [Analyser] -> [Destination]
+ */
+class AmbientAudioEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private compressor: DynamicsCompressorNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private analyserData: Float32Array<ArrayBuffer> | null = null;
+  private bundles: Record<SoundChannelId, ChannelBundle> | null = null;
+  private lastPayload: AudioSyncPayload | null = null;
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      window.__focusRoomAudioDiagnostics = () => this.getDiagnostics();
+    }
+  }
+
+  private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return null;
+
+      this.ctx = new AudioCtx();
+      this.compressor = this.ctx.createDynamicsCompressor();
+      this.compressor.threshold.value = -6;
+      this.compressor.knee.value = 12;
+      this.compressor.ratio.value = 3;
+      this.compressor.attack.value = 0.008;
+      this.compressor.release.value = 0.16;
+
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 1024;
+      this.analyserData = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
+
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = 0;
+
+      this.masterGain.connect(this.compressor);
+      this.compressor.connect(this.analyser);
+      this.analyser.connect(this.ctx.destination);
+
+      const createGain = () => {
+        const g = this.ctx!.createGain();
+        g.gain.value = 0;
+        g.connect(this.masterGain!);
+        return g;
+      };
+
+      const rainGain = createGain();
+      const cafeGain = createGain();
+      const keyboardGain = createGain();
+      const fireplaceGain = createGain();
+      const nightGain = createGain();
+      const fanGain = createGain();
+
+      this.bundles = {
+        rain: { gain: rainGain, synth: new RainSynth(this.ctx, rainGain) },
+        cafe: { gain: cafeGain, synth: new CafeSynth(this.ctx, cafeGain) },
+        keyboard: { gain: keyboardGain, synth: new KeyboardSynth(this.ctx, keyboardGain) },
+        fireplace: { gain: fireplaceGain, synth: new FireplaceSynth(this.ctx, fireplaceGain) },
+        night: { gain: nightGain, synth: new NightSynth(this.ctx, nightGain) },
+        fan: { gain: fanGain, synth: new FanSynth(this.ctx, fanGain) },
+      };
+    }
+
+    if (this.ctx.state === 'suspended') {
+      void this.ctx
+        .resume()
+        .then(() => {
+          if (this.lastPayload) {
+            this.applyPayload(this.lastPayload);
+          }
+        })
+        .catch(() => {
+          // Safely ignore autoplay refusal if invoked outside user gesture
+        });
+    }
+
+    return this.ctx;
+  }
+
+  private applyPayload(payload: AudioSyncPayload): void {
+    if (!this.ctx || !this.masterGain || !this.bundles) return;
+
+    const now = this.ctx.currentTime;
+    const effectiveMaster =
+      payload.engineActive && !payload.isMuted
+        ? MASTER_CEILING * Math.pow(Math.max(0, Math.min(1, payload.masterVolume)), 1.2)
+        : 0;
+
+    this.masterGain.gain.cancelScheduledValues(now);
+    this.masterGain.gain.setTargetAtTime(effectiveMaster, now, 0.04);
+
+    (Object.keys(this.bundles) as SoundChannelId[]).forEach((id) => {
+      const bundle = this.bundles![id];
+      const ch = payload.channels[id];
+      const enabled = ch?.enabled ?? false;
+      const vol = ch?.volume ?? 0;
+      const shouldPlay =
+        payload.engineActive && !payload.isMuted && enabled && vol > 0 && payload.masterVolume > 0;
+
+      const curvedGain = shouldPlay ? Math.pow(Math.max(0, Math.min(1, vol)), 1.2) : 0;
+      bundle.gain.gain.cancelScheduledValues(now);
+      bundle.gain.gain.setTargetAtTime(curvedGain, now, 0.04);
+
+      if (shouldPlay) {
+        bundle.synth.start();
+      } else {
+        bundle.synth.stop();
+      }
+    });
+  }
+
+  public unlock(): void {
+    this.ensureContext();
+  }
+
+  public sync(payload: AudioSyncPayload): void {
+    this.lastPayload = payload;
+    if (!payload.engineActive && !this.ctx) {
+      return;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain || !this.bundles) return;
+
+    this.applyPayload(payload);
+  }
+
+  public playCompletionChime(style: ChimeStyle = 'bowl'): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+
+    const now = ctx.currentTime;
+    const chimeGain = ctx.createGain();
+    chimeGain.gain.setValueAtTime(0.34, now);
+    chimeGain.connect(this.compressor);
+
+    if (style === 'piano') {
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1600, now);
+      lp.connect(chimeGain);
+
+      // Soft lo-fi Cmaj7 arpeggio
+      const notes = [261.63, 329.63, 392.0, 493.88];
+      notes.forEach((freq, idx) => {
+        const start = now + 0.02 + idx * 0.14;
+        const osc1 = ctx.createOscillator();
+        osc1.type = 'triangle';
+        osc1.frequency.setValueAtTime(freq, start);
+
+        const osc2 = ctx.createOscillator();
+        osc2.type = 'sine';
+        osc2.frequency.setValueAtTime(freq, start);
+
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.linearRampToValueAtTime(0.18, start + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + 1.45);
+
+        osc1.connect(g);
+        osc2.connect(g);
+        g.connect(lp);
+        osc1.start(start);
+        osc2.start(start);
+        osc1.stop(start + 1.5);
+        osc2.stop(start + 1.5);
+      });
+      return;
+    }
+
+    if (style === 'wood') {
+      // Warm analog kalimba / woodblock 2-note chime (D5 -> A5)
+      const notes = [
+        { freq: 587.33, offset: 0.02, amp: 0.24 },
+        { freq: 880.0, offset: 0.2, amp: 0.2 },
+      ];
+      notes.forEach(({ freq, offset, amp }) => {
+        const t = now + offset;
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, t);
+
+        const overtone = ctx.createOscillator();
+        overtone.type = 'triangle';
+        overtone.frequency.setValueAtTime(freq * 2, t);
+
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(amp, t + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+
+        const og = ctx.createGain();
+        og.gain.setValueAtTime(0.0001, t);
+        og.gain.linearRampToValueAtTime(amp * 0.22, t + 0.004);
+        og.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+
+        osc.connect(g);
+        overtone.connect(og);
+        g.connect(chimeGain);
+        og.connect(chimeGain);
+        osc.start(t);
+        overtone.start(t);
+        osc.stop(t + 0.6);
+        overtone.stop(t + 0.2);
+      });
+      return;
+    }
+
+    // Default 'bowl': warm singing bowl two-strike chime
+    const strikeBell = (startTime: number, ampScale: number) => {
+      const harmonics = [
+        { freq: 523.25, amp: 0.28 * ampScale, decay: 2.1 },
+        { freq: 783.99, amp: 0.16 * ampScale, decay: 1.75 },
+        { freq: 1046.5, amp: 0.11 * ampScale, decay: 1.4 },
+      ];
+
+      harmonics.forEach(({ freq, amp, decay }) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, startTime);
+
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, startTime);
+        g.gain.linearRampToValueAtTime(amp, startTime + 0.025);
+        g.gain.exponentialRampToValueAtTime(0.0001, startTime + decay);
+
+        osc.connect(g);
+        g.connect(chimeGain);
+        osc.start(startTime);
+        osc.stop(startTime + decay + 0.08);
+      });
+    };
+
+    strikeBell(now + 0.02, 1);
+    strikeBell(now + 0.65, 0.72);
+  }
+
+  public getDiagnostics(): AudioDiagnostics {
+    if (!this.ctx || !this.analyser || !this.analyserData) {
+      return { state: 'uninitialized', rms: 0, peak: 0 };
+    }
+
+    this.analyser.getFloatTimeDomainData(this.analyserData);
+    let sumSq = 0;
+    let peak = 0;
+    for (let i = 0; i < this.analyserData.length; i += 1) {
+      const sample = this.analyserData[i];
+      sumSq += sample * sample;
+      const abs = Math.abs(sample);
+      if (abs > peak) peak = abs;
+    }
+
+    return {
+      state: this.ctx.state,
+      rms: Math.sqrt(sumSq / this.analyserData.length),
+      peak,
+    };
+  }
+}
+
+export const ambientAudioEngine = new AmbientAudioEngine();

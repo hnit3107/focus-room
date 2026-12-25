@@ -1,0 +1,300 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="dark"] {
+  --bg-canvas: #161412;
+  --bg-surface: #211D1A;
+  --bg-elevated: #2B2622;
+  --bg-hover: #332D28;
+  --border-subtle: #352F2A;
+  --border-strong: #4A4139;
+
+  --text-primary: #F3EDE2;
+  --text-secondary: #B5AA9C;
+  --text-muted: #8C8275;
+
+  --accent-primary: #D98A4E;
+  --accent-primary-hover: #E39960;
+  --accent-primary-soft: rgba(217, 138, 78, 0.16);
+  --accent-primary-contrast: #1A1410;
+
+  --accent-secondary: #7E9F82;
+  --accent-secondary-soft: rgba(126, 159, 130, 0.16);
+
+  --accent-danger: #C96B5B;
+  --accent-danger-soft: rgba(201, 107, 91, 0.14);
+
+  --shadow-card: 0 10px 30px rgba(0, 0, 0, 0.32), 0 1px 0 rgba(255, 245, 230, 0.03) inset;
+  --shadow-note: 0 6px 18px rgba(0, 0, 0, 0.34);
+  --shadow-note-done: 0 2px 6px rgba(0, 0, 0, 0.18);
+  --shadow-popover: 0 18px 40px rgba(0, 0, 0, 0.48);
+
+  --lamp-glow: radial-gradient(
+    900px 560px at 32% 6%,
+    rgba(217, 138, 78, 0.12) 0%,
+    rgba(217, 138, 78, 0.04) 42%,
+    transparent 74%
+  );
+  --noise-opacity: 0.035;
+
+  /* 4 Sticky Note pastel tones (Dark mode — high readability >= 4.5:1) */
+  --note-butter-bg: #332B1E;
+  --note-butter-border: #4D412C;
+  --note-butter-text: #F6ECD4;
+  --note-butter-muted: #CBBBA0;
+  --note-butter-dot: #E3C27A;
+  --note-butter-tape: rgba(235, 214, 168, 0.24);
+
+  --note-sage-bg: #232D24;
+  --note-sage-border: #38493A;
+  --note-sage-text: #E5EFE4;
+  --note-sage-muted: #AEBFAD;
+  --note-sage-dot: #8CB38F;
+  --note-sage-tape: rgba(186, 212, 185, 0.22);
+
+  --note-blush-bg: #332322;
+  --note-blush-border: #4F3634;
+  --note-blush-text: #F6E4DF;
+  --note-blush-muted: #CCAFA8;
+  --note-blush-dot: #D99B8C;
+  --note-blush-tape: rgba(232, 188, 177, 0.22);
+
+  --note-mist-bg: #212930;
+  --note-mist-border: #33404B;
+  --note-mist-text: #E3EDF2;
+  --note-mist-muted: #AABBC6;
+  --note-mist-dot: #8AB0C6;
+  --note-mist-tape: rgba(184, 210, 224, 0.22);
+
+  --chart-grid: rgba(243, 237, 226, 0.08);
+  --chart-bar-empty: rgba(243, 237, 226, 0.07);
+  --ring-track: rgba(243, 237, 226, 0.1);
+}
+
+[data-theme="light"] {
+  --bg-canvas: #F6F1E7;
+  --bg-surface: #FFFDF8;
+  --bg-elevated: #EFE8DA;
+  --bg-hover: #E7DECE;
+  --border-subtle: #E2D9C8;
+  --border-strong: #CEC2AE;
+
+  --text-primary: #2B2520;
+  --text-secondary: #5E544A;
+  --text-muted: #7C7165;
+
+  --accent-primary: #B85D3B;
+  --accent-primary-hover: #A34E2F;
+  --accent-primary-soft: rgba(184, 93, 59, 0.12);
+  --accent-primary-contrast: #FFFDF8;
+
+  --accent-secondary: #4D6F52;
+  --accent-secondary-soft: rgba(77, 111, 82, 0.12);
+
+  --accent-danger: #B04333;
+  --accent-danger-soft: rgba(176, 67, 51, 0.11);
+
+  --shadow-card: 0 8px 24px rgba(56, 44, 30, 0.06), 0 1px 2px rgba(56, 44, 30, 0.04);
+  --shadow-note: 0 6px 16px rgba(56, 44, 30, 0.09);
+  --shadow-note-done: 0 2px 5px rgba(56, 44, 30, 0.05);
+  --shadow-popover: 0 16px 36px rgba(56, 44, 30, 0.14);
+
+  --lamp-glow: radial-gradient(
+    900px 540px at 78% 4%,
+    rgba(255, 250, 238, 0.9) 0%,
+    rgba(232, 214, 184, 0.18) 45%,
+    transparent 74%
+  );
+  --noise-opacity: 0.025;
+
+  /* 4 Sticky Note pastel tones (Light mode — high readability >= 4.5:1) */
+  --note-butter-bg: #FBF2D5;
+  --note-butter-border: #E5D49E;
+  --note-butter-text: #3A311D;
+  --note-butter-muted: #6C5D3D;
+  --note-butter-dot: #C9A03C;
+  --note-butter-tape: rgba(255, 252, 240, 0.68);
+
+  --note-sage-bg: #E5EFE4;
+  --note-sage-border: #C1D6BF;
+  --note-sage-text: #223023;
+  --note-sage-muted: #4D634F;
+  --note-sage-dot: #658C68;
+  --note-sage-tape: rgba(255, 255, 252, 0.68);
+
+  --note-blush-bg: #F7E5DF;
+  --note-blush-border: #E2C1B6;
+  --note-blush-text: #3D2622;
+  --note-blush-muted: #6F4E48;
+  --note-blush-dot: #C27B6B;
+  --note-blush-tape: rgba(255, 252, 249, 0.68);
+
+  --note-mist-bg: #E4EDF2;
+  --note-mist-border: #BED2DE;
+  --note-mist-text: #1F2D36;
+  --note-mist-muted: #4B606E;
+  --note-mist-dot: #5E8BA4;
+  --note-mist-tape: rgba(255, 253, 250, 0.68);
+
+  --chart-grid: rgba(43, 37, 32, 0.08);
+  --chart-bar-empty: rgba(43, 37, 32, 0.06);
+  --ring-track: rgba(43, 37, 32, 0.1);
+}
+
+html,
+body {
+  overflow-x: clip;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+body {
+  min-height: 100vh;
+  background-image: var(--lamp-glow);
+  background-attachment: fixed;
+  position: relative;
+}
+
+/* Subtle analog paper grain overlay */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: var(--noise-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+#root {
+  position: relative;
+  z-index: 1;
+}
+
+.font-serif-display {
+  font-family: 'Lora', Georgia, 'Times New Roman', serif;
+}
+
+/* Hide native OS cursor when custom gooey ink-drop cursor is active */
+html.hide-native-cursor,
+html.hide-native-cursor *,
+html.hide-native-cursor *::before,
+html.hide-native-cursor *::after {
+  cursor: none !important;
+}
+
+.font-mono-timer {
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+/* Analog Range Slider */
+input[type='range'].analog-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type='range'].analog-slider:focus-visible {
+  box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--accent-primary);
+}
+
+input[type='range'].analog-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  border: 2px solid var(--bg-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  transition: transform 0.15s ease, background-color 0.2s ease;
+}
+
+input[type='range'].analog-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+  background: var(--accent-primary-hover);
+}
+
+input[type='range'].analog-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--accent-primary);
+  border: 2px solid var(--bg-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  transition: transform 0.15s ease, background-color 0.2s ease;
+}
+
+input[type='range'].analog-slider::-moz-range-thumb:hover {
+  transform: scale(1.12);
+  background: var(--accent-primary-hover);
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* React Bits AnimatedList utilities */
+.animated-list-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.animated-list-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.animated-list-item {
+  transition-property: opacity, transform;
+  transition-duration: 380ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

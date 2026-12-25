@@ -1,0 +1,380 @@
+import { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Cloud,
+  CloudOff,
+  Eye,
+  EyeOff,
+  Loader2,
+  LogOut,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import { isSupabaseConfigured } from '../../lib/supabase';
+import { useAuthStore } from '../../stores/useAuthStore';
+
+type AuthTab = 'login' | 'signup';
+
+function formatSyncTime(ts: number | null): string {
+  if (!ts) return 'Chưa đồng bộ';
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+export function AuthModal() {
+  const modalOpen = useAuthStore((s) => s.modalOpen);
+  const setModalOpen = useAuthStore((s) => s.setModalOpen);
+  const user = useAuthStore((s) => s.user);
+  const syncStatus = useAuthStore((s) => s.syncStatus);
+  const hasPendingOfflineChanges = useAuthStore((s) => s.hasPendingOfflineChanges);
+  const lastSyncedAt = useAuthStore((s) => s.lastSyncedAt);
+  const syncError = useAuthStore((s) => s.syncError);
+  const signIn = useAuthStore((s) => s.signIn);
+  const signUp = useAuthStore((s) => s.signUp);
+  const signOut = useAuthStore((s) => s.signOut);
+  const pushToCloud = useAuthStore((s) => s.pushToCloud);
+
+  const [tab, setTab] = useState<AuthTab>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!modalOpen) {
+      setErrorMsg(null);
+      setInfoMsg(null);
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModalOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [modalOpen, setModalOpen]);
+
+  if (!modalOpen) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    if (!email.trim() || !password) {
+      setErrorMsg('Vui lòng nhập đầy đủ email và mật khẩu.');
+      return;
+    }
+    if (tab === 'signup' && password.length < 6) {
+      setErrorMsg('Mật khẩu cần tối thiểu 6 ký tự.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (tab === 'login') {
+        const res = await signIn(email, password);
+        if (!res.ok) {
+          setErrorMsg(res.error ?? 'Đăng nhập thất bại.');
+        } else {
+          setPassword('');
+          setInfoMsg('Đã đăng nhập và khôi phục tiến trình tài khoản.');
+        }
+      } else {
+        const res = await signUp(email, password);
+        if (!res.ok) {
+          setErrorMsg(res.error ?? 'Đăng ký thất bại.');
+        } else if (res.needsEmailConfirmation) {
+          setInfoMsg(
+            'Đã tạo tài khoản! Vui lòng mở email xác nhận, sau đó quay lại đây đăng nhập.',
+          );
+          setTab('login');
+        } else {
+          setPassword('');
+          setInfoMsg('Đã tạo tài khoản và lưu tiến trình hiện tại lên cloud.');
+        }
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleManualSync = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    const ok = await pushToCloud();
+    if (ok) {
+      setInfoMsg('Đã đồng bộ toàn bộ tiến trình lên tài khoản.');
+    }
+  };
+
+  const handleSignOut = async () => {
+    setSubmitting(true);
+    try {
+      await signOut();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) setModalOpen(false);
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={user ? 'Tài khoản & Đồng bộ cloud' : 'Đăng nhập hoặc đăng ký tài khoản'}
+        className="w-full max-w-md rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-6 shadow-[var(--shadow-popover)]"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 className="font-serif-display text-xl font-medium text-[var(--text-primary)]">
+              {user ? 'Tài khoản & Đồng bộ' : 'Đồng bộ tiến trình'}
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              {user
+                ? 'Dữ liệu tự động lưu ngầm vào tài khoản của bạn'
+                : 'Đăng nhập để giữ nguyên tiến trình trên mọi trình duyệt'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setModalOpen(false)}
+            aria-label="Đóng cửa sổ tài khoản"
+            className="rounded-xl p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {!isSupabaseConfigured ? (
+          <div className="mt-4 rounded-2xl border border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] p-3.5 text-xs text-[var(--accent-danger)]">
+            Chưa tìm thấy cấu hình Supabase (`VITE_SUPABASE_URL` / `VITE_SUPABASE_PUBLISHABLE_KEY`).
+            Ứng dụng vẫn lưu cục bộ bình thường trên trình duyệt này.
+          </div>
+        ) : user ? (
+          <div className="mt-5 space-y-4">
+            {/* Signed-in account summary */}
+            <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-4">
+              <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                Đang đăng nhập
+              </p>
+              <p className="mt-1 break-all text-sm font-semibold text-[var(--text-primary)]">
+                {user.email}
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                {syncStatus === 'syncing' ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-primary)]" />
+                    <span className="text-[var(--accent-primary)]">Đang đồng bộ...</span>
+                  </>
+                ) : syncStatus === 'offline' ? (
+                  <>
+                    <CloudOff className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
+                    <span className="text-[var(--accent-primary)]">
+                      Đang ngoại tuyến • Tự đồng bộ khi có mạng
+                    </span>
+                    {hasPendingOfflineChanges && (
+                      <span className="rounded-md border border-[var(--accent-primary)]/35 bg-[var(--accent-primary-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-primary)]">
+                        Chờ tải lên
+                      </span>
+                    )}
+                  </>
+                ) : syncStatus === 'error' ? (
+                  <>
+                    <CloudOff className="h-3.5 w-3.5 text-[var(--accent-danger)]" />
+                    <span className="text-[var(--accent-danger)]">
+                      {syncError ?? 'Lỗi đồng bộ cloud'}
+                    </span>
+                    {hasPendingOfflineChanges && (
+                      <span className="rounded-md border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-danger)]">
+                        Chờ tải lên
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <Cloud className="h-3.5 w-3.5 text-[var(--accent-secondary)]" />
+                    <span className="text-[var(--accent-secondary)]">
+                      Đã đồng bộ cloud
+                    </span>
+                    {lastSyncedAt && (
+                      <span className="font-mono-timer text-[var(--text-muted)]">
+                        • {formatSyncTime(lastSyncedAt)}
+                      </span>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
+            {infoMsg && (
+              <p
+                role="status"
+                className="flex items-center gap-1.5 rounded-xl border border-[var(--accent-secondary)]/35 bg-[var(--accent-secondary-soft)] px-3 py-2 text-xs font-medium text-[var(--accent-secondary)]"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{infoMsg}</span>
+              </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={syncStatus === 'syncing' || submitting}
+                onClick={handleManualSync}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-3 text-xs sm:text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`h-4 w-4 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`}
+                />
+                <span>Đồng bộ ngay</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleSignOut}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] px-3 text-xs sm:text-sm font-medium text-[var(--accent-danger)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Đăng xuất</span>
+              </button>
+            </div>
+
+            <p className="text-[11px] leading-relaxed text-[var(--text-muted)] text-center">
+              Học khi mất mạng vẫn lưu trên máy và tự đẩy lên cloud ngay khi có mạng lại. Khi đăng xuất, tiến trình sẽ được lưu lên tài khoản trước rồi làm sạch máy này.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-5">
+            {/* Login / Sign Up switcher */}
+            <div
+              role="tablist"
+              aria-label="Chọn đăng nhập hoặc đăng ký"
+              className="grid grid-cols-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'login'}
+                onClick={() => {
+                  setTab('login');
+                  setErrorMsg(null);
+                  setInfoMsg(null);
+                }}
+                className={`rounded-lg py-1.5 text-sm font-medium transition-colors cursor-pointer ${
+                  tab === 'login'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Đăng nhập
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'signup'}
+                onClick={() => {
+                  setTab('signup');
+                  setErrorMsg(null);
+                  setInfoMsg(null);
+                }}
+                className={`rounded-lg py-1.5 text-sm font-medium transition-colors cursor-pointer ${
+                  tab === 'signup'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Đăng ký
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="mt-4 space-y-3">
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                  Email
+                </span>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="ten@email.com"
+                  className="h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+                />
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-[var(--text-secondary)]">
+                  Mật khẩu
+                </span>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={tab === 'login' ? 'current-password' : 'new-password'}
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={tab === 'signup' ? 'Tối thiểu 6 ký tự' : 'Nhập mật khẩu'}
+                    className="h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-3 pr-10 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </label>
+
+              {errorMsg && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] px-3 py-2 text-xs font-medium text-[var(--accent-danger)]"
+                >
+                  {errorMsg}
+                </p>
+              )}
+
+              {infoMsg && (
+                <p
+                  role="status"
+                  className="rounded-xl border border-[var(--accent-secondary)]/40 bg-[var(--accent-secondary-soft)] px-3 py-2 text-xs font-medium text-[var(--accent-secondary)]"
+                >
+                  {infoMsg}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] text-sm font-semibold text-[var(--accent-primary-contrast)] hover:opacity-92 disabled:opacity-50 transition-opacity cursor-pointer"
+              >
+                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>{tab === 'login' ? 'Đăng nhập & khôi phục' : 'Tạo tài khoản mới'}</span>
+              </button>
+            </form>
+
+            <p className="mt-4 text-center text-[11px] leading-relaxed text-[var(--text-muted)]">
+              Chưa đăng nhập vẫn dùng bình thường và lưu trên máy. Học khi mất mạng vẫn lưu trên máy và tự đẩy lên cloud ngay khi có mạng lại.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
