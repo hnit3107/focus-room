@@ -6,6 +6,15 @@ Không gian học tập và tập trung phong cách **Cozy Analog Study** (bàn 
 
 ---
 
+## Dùng ngay bản Web
+
+Mở trực tiếp trên trình duyệt (máy tính & điện thoại, không cần cài đặt):
+
+- **Link Web chính thức:** **[https://hnit3107.github.io/focus-room/](https://hnit3107.github.io/focus-room/)**
+- **Đồng bộ 100% với bản Windows `.exe`:** Cùng mã nguồn, cùng giao diện, cùng tài khoản **Supabase** (đăng nhập trên web hay trên app `.exe` đều tự đồng bộ chung mọi giấy note, lịch học, chuỗi ngày, preset và nhạc YouTube).
+
+---
+
 ## Tải bản dùng thử cho Windows (v1.1.0)
 
 Tải trực tiếp tại trang **[GitHub Releases — Bản mới nhất](https://github.com/hnit3107/focus-room/releases/latest)**:
