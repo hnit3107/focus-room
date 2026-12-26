@@ -79,6 +79,13 @@ export function StudyRoomPanel() {
     return () => window.clearInterval(id);
   }, [roomCode]);
 
+  // Refresh clock immediately whenever member states update so new timers tick cleanly
+  useEffect(() => {
+    if (roomCode) {
+      setNowMs(Date.now());
+    }
+  }, [roomCode, members]);
+
   // Auto-scroll chat feed container ONLY (never scrollIntoView so page doesn't jump)
   useEffect(() => {
     const el = chatListRef.current;
@@ -303,7 +310,13 @@ export function StudyRoomPanel() {
 
               const liveFocusRemaining =
                 focusState === 'focusing' && m.endTime
-                  ? Math.max(0, m.endTime - nowMs)
+                  ? Math.max(
+                      0,
+                      Math.min(
+                        m.remainingMs > 0 ? m.remainingMs : Infinity,
+                        m.endTime - nowMs,
+                      ),
+                    )
                   : m.remainingMs;
 
               return (
