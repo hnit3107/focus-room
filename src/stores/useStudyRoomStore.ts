@@ -4,6 +4,8 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { usePomodoroRuntimeStore } from './usePomodoroRuntimeStore';
 import { usePomodoroStore } from './usePomodoroStore';
 import { useNotesStore } from './useNotesStore';
+import { useHistoryStore } from './useHistoryStore';
+import { getLocalDateKey } from '../utils/date';
 import type { PomodoroMode, PomodoroStatus } from '../types';
 
 export interface RoomMemberPresence {
@@ -13,21 +15,25 @@ export interface RoomMemberPresence {
   status: PomodoroStatus;
   endTime: number | null;
   remainingMs: number;
+  todayFocusMinutes: number;
   pinnedTask: string | null;
   joinedAt: number;
 }
 
-export interface RoomCheerEvent {
+export interface RoomChatMessage {
   id: string;
+  clientId: string;
   from: string;
   text: string;
   at: number;
+  kind: 'chat' | 'cheer';
 }
 
 export type RoomConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error';
 
 const DISPLAY_NAME_KEY = 'focus-room:display-name';
 const CLIENT_ID_KEY = 'focus-room:client-id';
+const MAX_MESSAGES = 100;
 
 function getOrCreateClientId(): string {
   try {
@@ -84,17 +90,15 @@ interface StudyRoomState {
   connectionStatus: RoomConnectionStatus;
   errorMsg: string | null;
   members: RoomMemberPresence[];
-  cheers: RoomCheerEvent[];
+  messages: RoomChatMessage[];
   shareTask: boolean;
-  syncTimerWithRoom: boolean;
 
   setDisplayName: (name: string) => void;
   setShareTask: (enabled: boolean) => void;
-  setSyncTimerWithRoom: (enabled: boolean) => void;
   joinRoom: (code: string, name?: string) => void;
   leaveRoom: () => void;
+  sendMessage: (text: string, kind?: 'chat' | 'cheer') => void;
   sendCheer: (text: string) => void;
-  broadcastRoomTimer: (action: 'start' | 'pause' | 'reset') => void;
   trackCurrentPresence: () => void;
 }
 
@@ -102,6 +106,7 @@ let activeChannel: RealtimeChannel | null = null;
 let joinedAtTs = Date.now();
 let presenceUnsubRuntime: (() => void) | null = null;
 let presenceUnsubConfig: (() => void) | null = null;
+let presenceUnsubHistory: (() => void) | null = null;
 
 function buildPresencePayload(state: StudyRoomState): RoomMemberPresence {
   const runtime = usePomodoroRuntimeStore.getState();
@@ -111,16 +116,28 @@ function buildPresencePayload(state: StudyRoomState): RoomMemberPresence {
     ? notes.find((n) => n.id === config.pinnedNoteId)
     : undefined;
 
+  const isFocusMode = runtime.mode === 'focus';
+  const isFocusingNow = isFocusMode && runtime.status === 'running';
+  const todayKey = getLocalDateKey();
+  const todayFocusMinutes = useHistoryStore.getState().realRecords[todayKey]?.minutes ?? 0;
+
   return {
     clientId: state.clientId,
     name: state.displayName.trim() || 'Học viên ẩn danh',
     mode: runtime.mode,
     status: runtime.status,
-    endTime: runtime.endTime,
-    remainingMs: runtime.remainingMs,
+    endTime: isFocusingNow ? runtime.endTime : null,
+    remainingMs: isFocusMode ? runtime.remainingMs : 0,
+    todayFocusMinutes,
     pinnedTask: state.shareTask && pinnedNote ? pinnedNote.content.slice(0, 60) : null,
     joinedAt: joinedAtTs,
   };
+}
+
+function appendMessageDeduped(list: RoomChatMessage[], entry: RoomChatMessage): RoomChatMessage[] {
+  if (list.some((m) => m.id === entry.id)) return list;
+  const next = [...list, entry];
+  return next.length > MAX_MESSAGES ? next.slice(next.length - MAX_MESSAGES) : next;
 }
 
 function teardownChannel() {
@@ -131,6 +148,10 @@ function teardownChannel() {
   if (presenceUnsubConfig) {
     presenceUnsubConfig();
     presenceUnsubConfig = null;
+  }
+  if (presenceUnsubHistory) {
+    presenceUnsubHistory();
+    presenceUnsubHistory = null;
   }
   if (activeChannel && supabase) {
     const ch = activeChannel;
@@ -146,9 +167,8 @@ export const useStudyRoomStore = create<StudyRoomState>()((set, get) => ({
   connectionStatus: 'idle',
   errorMsg: null,
   members: [],
-  cheers: [],
+  messages: [],
   shareTask: true,
-  syncTimerWithRoom: false,
 
   setDisplayName: (name) => {
     saveDisplayName(name);
@@ -164,8 +184,6 @@ export const useStudyRoomStore = create<StudyRoomState>()((set, get) => ({
       get().trackCurrentPresence();
     }
   },
-
-  setSyncTimerWithRoom: (enabled) => set({ syncTimerWithRoom: enabled }),
 
   joinRoom: (rawCode, optionalName) => {
     const code = normalizeRoomCode(rawCode);
@@ -195,7 +213,7 @@ export const useStudyRoomStore = create<StudyRoomState>()((set, get) => ({
       connectionStatus: 'connecting',
       errorMsg: null,
       members: [],
-      cheers: [],
+      messages: [],
     });
 
     const channel = supabase.channel(`study-room:${code}`, {
@@ -219,41 +237,34 @@ export const useStudyRoomStore = create<StudyRoomState>()((set, get) => ({
       set({ members: list });
     };
 
+    const handleIncomingMessage = (payload: unknown, fallbackKind: 'chat' | 'cheer') => {
+      const data = payload as Partial<RoomChatMessage>;
+      if (!data || typeof data.text !== 'string') return;
+      const text = data.text.trim().slice(0, 300);
+      if (!text) return;
+      const at = typeof data.at === 'number' ? data.at : Date.now();
+      const senderId = typeof data.clientId === 'string' && data.clientId ? data.clientId : 'peer';
+      const entry: RoomChatMessage = {
+        id:
+          typeof data.id === 'string' && data.id
+            ? data.id
+            : `${at}-${senderId}-${Math.random().toString(36).slice(2, 6)}`,
+        clientId: senderId,
+        from:
+          typeof data.from === 'string' && data.from.trim() ? data.from.trim() : 'Bạn cùng phòng',
+        text,
+        at,
+        kind: data.kind === 'cheer' || data.kind === 'chat' ? data.kind : fallbackKind,
+      };
+      set((state) => ({ messages: appendMessageDeduped(state.messages, entry) }));
+    };
+
     channel
       .on('presence', { event: 'sync' }, refreshMembers)
       .on('presence', { event: 'join' }, refreshMembers)
       .on('presence', { event: 'leave' }, refreshMembers)
-      .on('broadcast', { event: 'cheer' }, ({ payload }) => {
-        const data = payload as Partial<RoomCheerEvent>;
-        if (!data || typeof data.text !== 'string') return;
-        const entry: RoomCheerEvent = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          from: typeof data.from === 'string' && data.from.trim() ? data.from : 'Bạn cùng phòng',
-          text: data.text.slice(0, 80),
-          at: typeof data.at === 'number' ? data.at : Date.now(),
-        };
-        set((state) => ({ cheers: [entry, ...state.cheers].slice(0, 8) }));
-      })
-      .on('broadcast', { event: 'timer_sync' }, ({ payload }) => {
-        if (!get().syncTimerWithRoom) return;
-        const data = payload as {
-          action?: 'start' | 'pause' | 'reset';
-          mode?: PomodoroMode;
-          endTime?: number | null;
-          remainingMs?: number;
-        };
-        if (
-          data?.action &&
-          (data.mode === 'focus' || data.mode === 'shortBreak' || data.mode === 'longBreak')
-        ) {
-          usePomodoroRuntimeStore.getState().applyRoomTimerSync({
-            action: data.action,
-            mode: data.mode,
-            endTime: typeof data.endTime === 'number' ? data.endTime : null,
-            remainingMs: typeof data.remainingMs === 'number' ? data.remainingMs : 0,
-          });
-        }
-      })
+      .on('broadcast', { event: 'chat' }, ({ payload }) => handleIncomingMessage(payload, 'chat'))
+      .on('broadcast', { event: 'cheer' }, ({ payload }) => handleIncomingMessage(payload, 'cheer'))
       .subscribe(async (status) => {
         if (activeChannel !== channel) return;
         if (status === 'SUBSCRIBED') {
@@ -275,6 +286,14 @@ export const useStudyRoomStore = create<StudyRoomState>()((set, get) => ({
               get().trackCurrentPresence();
             }
           });
+          presenceUnsubHistory = useHistoryStore.subscribe((curr, prev) => {
+            const todayKey = getLocalDateKey();
+            const currMin = curr.realRecords[todayKey]?.minutes ?? 0;
+            const prevMin = prev.realRecords[todayKey]?.minutes ?? 0;
+            if (currMin !== prevMin) {
+              get().trackCurrentPresence();
+            }
+          });
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           set({
             connectionStatus: 'error',
@@ -291,7 +310,7 @@ export const useStudyRoomStore = create<StudyRoomState>()((set, get) => ({
       connectionStatus: 'idle',
       errorMsg: null,
       members: [],
-      cheers: [],
+      messages: [],
     });
   },
 
@@ -300,49 +319,35 @@ export const useStudyRoomStore = create<StudyRoomState>()((set, get) => ({
     void activeChannel.track(buildPresencePayload(get()));
   },
 
-  sendCheer: (text) => {
-    const trimmed = text.trim();
+  sendMessage: (rawText, kind = 'chat') => {
+    const trimmed = rawText.trim().slice(0, 300);
     if (!trimmed) return;
-    const from = get().displayName.trim() || 'Bạn cùng phòng';
+    if (get().connectionStatus !== 'connected' || !activeChannel) return;
+
+    const clientId = get().clientId;
+    const from = get().displayName.trim() || 'Học viên ẩn danh';
     const at = Date.now();
-    const localEntry: RoomCheerEvent = {
-      id: `self-${at}-${Math.random().toString(36).slice(2, 5)}`,
-      from: `${from} (bạn)`,
+    const id = `${at}-${clientId}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const entry: RoomChatMessage = {
+      id,
+      clientId,
+      from,
       text: trimmed,
       at,
+      kind,
     };
-    set((state) => ({ cheers: [localEntry, ...state.cheers].slice(0, 8) }));
 
-    if (activeChannel && get().connectionStatus === 'connected') {
-      void activeChannel.send({
-        type: 'broadcast',
-        event: 'cheer',
-        payload: { from, text: trimmed, at },
-      });
-    }
+    set((state) => ({ messages: appendMessageDeduped(state.messages, entry) }));
+
+    void activeChannel.send({
+      type: 'broadcast',
+      event: kind === 'cheer' ? 'cheer' : 'chat',
+      payload: entry,
+    });
   },
 
-  broadcastRoomTimer: (action) => {
-    const runtime = usePomodoroRuntimeStore.getState();
-    if (action === 'start') {
-      runtime.start();
-    } else if (action === 'pause') {
-      runtime.pause();
-    } else {
-      runtime.reset();
-    }
-    const updated = usePomodoroRuntimeStore.getState();
-    if (activeChannel && get().connectionStatus === 'connected') {
-      void activeChannel.send({
-        type: 'broadcast',
-        event: 'timer_sync',
-        payload: {
-          action,
-          mode: updated.mode,
-          endTime: updated.endTime,
-          remainingMs: updated.remainingMs,
-        },
-      });
-    }
+  sendCheer: (text) => {
+    get().sendMessage(text, 'cheer');
   },
 }));

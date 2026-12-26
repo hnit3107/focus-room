@@ -51,12 +51,6 @@ interface PomodoroRuntimeState {
   toggleZen: () => void;
   clearNotice: () => void;
   getElapsedFocusMs: () => number;
-  applyRoomTimerSync: (payload: {
-    action: 'start' | 'pause' | 'reset';
-    mode: PomodoroMode;
-    endTime: number | null;
-    remainingMs: number;
-  }) => void;
 }
 
 function completeCurrentSession(
@@ -363,52 +357,6 @@ export const usePomodoroRuntimeStore = create<PomodoroRuntimeState>()(
             ? Math.max(0, Date.now() - current.runStartedAt)
             : 0;
         return current.accumulatedFocusMs + active;
-      },
-
-      applyRoomTimerSync: ({ action, mode, endTime, remainingMs }) => {
-        const config = usePomodoroStore.getState();
-        ambientAudioEngine.cancelScheduledCompletionChime();
-        if (get().alarmRinging) {
-          ambientAudioEngine.stopCompletionAlarm();
-        }
-        const now = Date.now();
-
-        if (action === 'start' && endTime && endTime > now) {
-          const left = Math.max(1000, endTime - now);
-          ambientAudioEngine.unlock();
-          ambientAudioEngine.scheduleCompletionChimeAt(left / 1000, config.chimeStyle);
-          set({
-            mode,
-            status: 'running',
-            endTime,
-            remainingMs: left,
-            accumulatedFocusMs: 0,
-            runStartedAt: mode === 'focus' ? now : null,
-            alarmRinging: false,
-            alarmMessage: null,
-          });
-        } else if (action === 'pause') {
-          set({
-            mode,
-            status: 'paused',
-            endTime: null,
-            remainingMs: Math.max(0, remainingMs),
-            runStartedAt: null,
-            alarmRinging: false,
-            alarmMessage: null,
-          });
-        } else if (action === 'reset') {
-          set({
-            mode,
-            status: 'idle',
-            endTime: null,
-            remainingMs: modeMs(config.durations, mode),
-            accumulatedFocusMs: 0,
-            runStartedAt: null,
-            alarmRinging: false,
-            alarmMessage: null,
-          });
-        }
       },
     }),
     {

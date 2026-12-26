@@ -17,7 +17,7 @@ export const useThemeStore = create<ThemeState>()(
   persist(
     (set) => ({
       theme: 'dark',
-      blobCursorEnabled: false, // Off by default per user preference
+      blobCursorEnabled: true, // On by default per user preference
       miniTimerOnMinimize: true,
       updatedAt: 0,
       toggleTheme: () =>
@@ -34,13 +34,13 @@ export const useThemeStore = create<ThemeState>()(
     {
       name: 'focus-room:theme',
       storage: createJSONStorage(() => localStorage),
-      version: 3,
+      version: 4,
       migrate: (persisted, version) => {
         const saved = (persisted ?? {}) as Partial<ThemeState>;
-        if (version < 3) {
+        if (version < 4) {
           return {
             ...saved,
-            blobCursorEnabled: false,
+            blobCursorEnabled: true,
           };
         }
         return saved;
@@ -51,7 +51,7 @@ export const useThemeStore = create<ThemeState>()(
           ...current,
           ...saved,
           blobCursorEnabled:
-            typeof saved.blobCursorEnabled === 'boolean' ? saved.blobCursorEnabled : false,
+            typeof saved.blobCursorEnabled === 'boolean' ? saved.blobCursorEnabled : true,
           miniTimerOnMinimize:
             typeof saved.miniTimerOnMinimize === 'boolean' ? saved.miniTimerOnMinimize : true,
           updatedAt: typeof saved.updatedAt === 'number' ? saved.updatedAt : 0,

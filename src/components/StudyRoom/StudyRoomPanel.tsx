@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
   DoorOpen,
-  Pause,
-  Play,
+  MessageCircle,
+  SendHorizontal,
   Users,
   Wifi,
   WifiOff,
@@ -14,8 +14,7 @@ import {
   normalizeRoomCode,
   useStudyRoomStore,
 } from '../../stores/useStudyRoomStore';
-import { MODE_LABELS } from '../../stores/usePomodoroStore';
-import { formatTimer } from '../../utils/format';
+import { formatDurationVi, formatTimer } from '../../utils/format';
 
 const QUICK_CHEERS = [
   '☕ Tập trung nhé!',
@@ -24,6 +23,18 @@ const QUICK_CHEERS = [
   '🌧️ Chill thôi!',
 ];
 
+function formatClockHHMM(ts: number): string {
+  try {
+    return new Date(ts).toLocaleTimeString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  } catch {
+    return '';
+  }
+}
+
 export function StudyRoomPanel() {
   const clientId = useStudyRoomStore((s) => s.clientId);
   const displayName = useStudyRoomStore((s) => s.displayName);
@@ -31,22 +42,22 @@ export function StudyRoomPanel() {
   const connectionStatus = useStudyRoomStore((s) => s.connectionStatus);
   const errorMsg = useStudyRoomStore((s) => s.errorMsg);
   const members = useStudyRoomStore((s) => s.members);
-  const cheers = useStudyRoomStore((s) => s.cheers);
+  const messages = useStudyRoomStore((s) => s.messages);
   const shareTask = useStudyRoomStore((s) => s.shareTask);
-  const syncTimerWithRoom = useStudyRoomStore((s) => s.syncTimerWithRoom);
 
   const setDisplayName = useStudyRoomStore((s) => s.setDisplayName);
   const setShareTask = useStudyRoomStore((s) => s.setShareTask);
-  const setSyncTimerWithRoom = useStudyRoomStore((s) => s.setSyncTimerWithRoom);
   const joinRoom = useStudyRoomStore((s) => s.joinRoom);
   const leaveRoom = useStudyRoomStore((s) => s.leaveRoom);
+  const sendMessage = useStudyRoomStore((s) => s.sendMessage);
   const sendCheer = useStudyRoomStore((s) => s.sendCheer);
-  const broadcastRoomTimer = useStudyRoomStore((s) => s.broadcastRoomTimer);
 
   const [codeInput, setCodeInput] = useState('');
   const [nameDraft, setNameDraft] = useState(displayName);
+  const [chatInput, setChatInput] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const chatListRef = useRef<HTMLDivElement | null>(null);
 
   // Auto-fill room code from URL query `?room=CODE`
   useEffect(() => {
@@ -61,12 +72,20 @@ export function StudyRoomPanel() {
     }
   }, []);
 
-  // Live 1s clock to render every friend's countdown locally without flooding Realtime Presence
+  // Live 1s clock to render each member's personal focus countdown locally
   useEffect(() => {
     if (!roomCode) return;
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [roomCode]);
+
+  // Auto-scroll chat feed container ONLY (never scrollIntoView so page doesn't jump)
+  useEffect(() => {
+    const el = chatListRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages.length]);
 
   // Clean up Realtime subscription if unmounted
   useEffect(() => {
@@ -76,6 +95,10 @@ export function StudyRoomPanel() {
       }
     };
   }, []);
+
+  const focusingCount = members.filter(
+    (m) => m.mode === 'focus' && m.status === 'running',
+  ).length;
 
   const handleCreateRoom = () => {
     const code = generateRoomCode();
@@ -88,6 +111,14 @@ export function StudyRoomPanel() {
     if (!codeInput.trim()) return;
     setDisplayName(nameDraft);
     joinRoom(codeInput, nameDraft);
+  };
+
+  const handleSendChat = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = chatInput.trim();
+    if (!trimmed || connectionStatus !== 'connected') return;
+    sendMessage(trimmed, 'chat');
+    setChatInput('');
   };
 
   const handleCopyInvite = async () => {
@@ -121,7 +152,7 @@ export function StudyRoomPanel() {
               Phòng học chung
             </h2>
             <p className="text-xs text-[var(--text-secondary)]">
-              Học cùng bạn bè theo thời gian thực (Realtime)
+              Học cùng &amp; trò chuyện với bạn bè theo thời gian thực
             </p>
           </div>
         </div>
@@ -144,7 +175,9 @@ export function StudyRoomPanel() {
             )}
             <span>
               {connectionStatus === 'connected'
-                ? `${members.length || 1} người đang học`
+                ? focusingCount > 0
+                  ? `${members.length || 1} người • ${focusingCount} đang tập trung`
+                  : `${members.length || 1} người trong phòng`
                 : connectionStatus === 'error'
                   ? 'Lỗi kết nối'
                   : 'Đang kết nối...'}
@@ -206,7 +239,7 @@ export function StudyRoomPanel() {
           )}
         </div>
       ) : (
-        <div className="mt-4 space-y-3.5">
+        <div className="mt-4 space-y-4">
           {/* Room code + invite + leave */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3">
             <div className="flex items-center gap-2 min-w-0">
@@ -255,40 +288,56 @@ export function StudyRoomPanel() {
             </p>
           )}
 
-          {/* Member list with live ticking countdowns */}
+          {/* Member list — strictly personal focus time */}
           <div className="space-y-2">
             {members.map((m) => {
               const isSelf = m.clientId === clientId;
-              const liveRemaining =
-                m.status === 'running' && m.endTime
+              const focusState: 'focusing' | 'paused' | 'break' | 'idle' =
+                m.mode !== 'focus'
+                  ? 'break'
+                  : m.status === 'running'
+                    ? 'focusing'
+                    : m.status === 'paused'
+                      ? 'paused'
+                      : 'idle';
+
+              const liveFocusRemaining =
+                focusState === 'focusing' && m.endTime
                   ? Math.max(0, m.endTime - nowMs)
                   : m.remainingMs;
+
               return (
                 <div
                   key={m.clientId}
+                  data-testid="study-room-member"
+                  data-member-focus-state={focusState}
                   className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/45 px-3 py-2.5"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         className={`h-2 w-2 rounded-full shrink-0 ${
-                          m.status === 'running' ? 'animate-pulse' : ''
+                          focusState === 'focusing' ? 'animate-pulse' : ''
                         }`}
                         style={{
                           backgroundColor:
-                            m.status === 'running'
-                              ? m.mode === 'focus'
-                                ? 'var(--accent-primary)'
-                                : 'var(--accent-secondary)'
-                              : 'var(--text-muted)',
+                            focusState === 'focusing'
+                              ? 'var(--accent-primary)'
+                              : focusState === 'paused'
+                                ? 'color-mix(in srgb, var(--accent-primary) 50%, var(--text-muted))'
+                                : focusState === 'break'
+                                  ? 'var(--accent-secondary)'
+                                  : 'var(--text-muted)',
                         }}
                       />
                       <span className="truncate text-xs sm:text-sm font-medium text-[var(--text-primary)]">
                         {m.name} {isSelf ? '(bạn)' : ''}
                       </span>
-                      <span className="text-[11px] text-[var(--text-muted)] shrink-0">
-                        • {MODE_LABELS[m.mode]}
-                      </span>
+                      {m.todayFocusMinutes > 0 && (
+                        <span className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                          Hôm nay {formatDurationVi(m.todayFocusMinutes)}
+                        </span>
+                      )}
                     </div>
                     {m.pinnedTask && (
                       <p className="mt-0.5 truncate text-[11px] text-[var(--text-secondary)]">
@@ -297,18 +346,37 @@ export function StudyRoomPanel() {
                     )}
                   </div>
 
-                  <span className="font-mono-timer shrink-0 text-sm font-semibold text-[var(--text-primary)]">
-                    {formatTimer(liveRemaining)}
-                  </span>
+                  {focusState === 'focusing' ? (
+                    <div className="shrink-0 text-right">
+                      <div className="font-mono-timer text-sm font-semibold text-[var(--accent-primary)] leading-tight">
+                        {formatTimer(liveFocusRemaining)}
+                      </div>
+                      <div className="text-[10px] text-[var(--accent-primary)]/85">
+                        Đang tập trung
+                      </div>
+                    </div>
+                  ) : focusState === 'paused' ? (
+                    <div className="shrink-0 text-right">
+                      <div className="font-mono-timer text-sm font-semibold text-[var(--text-secondary)] leading-tight">
+                        {formatTimer(liveFocusRemaining)}
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">Tạm dừng</div>
+                    </div>
+                  ) : focusState === 'break' ? (
+                    <span className="shrink-0 rounded-full border border-[var(--accent-secondary)]/35 bg-[var(--accent-secondary-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent-secondary)]">
+                      Đang nghỉ
+                    </span>
+                  ) : (
+                    <span className="shrink-0 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 px-2.5 py-1 text-[11px] text-[var(--text-muted)]">
+                      Chưa bắt đầu
+                    </span>
+                  )}
                 </div>
               );
             })}
-          </div>
 
-          {/* Room sync controls & privacy switches */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--border-subtle)]">
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-secondary)]">
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+            <div className="flex items-center justify-between pt-0.5">
+              <label className="inline-flex min-h-[36px] items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={shareTask}
@@ -317,66 +385,103 @@ export function StudyRoomPanel() {
                 />
                 <span>Hiện việc đang ghim</span>
               </label>
-
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={syncTimerWithRoom}
-                  onChange={(e) => setSyncTimerWithRoom(e.target.checked)}
-                  className="accent-[var(--accent-primary)]"
-                />
-                <span>Đồng bộ giờ với phòng</span>
-              </label>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => broadcastRoomTimer('start')}
-                className="inline-flex min-h-[44px] sm:min-h-0 sm:h-8 items-center gap-1 rounded-xl bg-[var(--accent-primary)] px-2.5 text-xs font-semibold text-[var(--accent-primary-contrast)] hover:opacity-92 cursor-pointer"
-              >
-                <Play className="h-3 w-3 fill-current" />
-                <span>Chạy cùng phòng</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => broadcastRoomTimer('pause')}
-                className="inline-flex min-h-[44px] sm:min-h-0 sm:h-8 items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-              >
-                <Pause className="h-3 w-3" />
-                <span>Dừng</span>
-              </button>
             </div>
           </div>
 
-          {/* Quick cozy study cheers */}
-          <div className="pt-1 border-t border-[var(--border-subtle)]">
+          {/* Live Chat Section */}
+          <div
+            data-testid="study-room-chat"
+            className="space-y-2.5 border-t border-[var(--border-subtle)] pt-3.5"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <MessageCircle
+                  className="h-3.5 w-3.5 text-[var(--accent-primary)] shrink-0"
+                  strokeWidth={1.9}
+                />
+                <h3 className="text-xs font-semibold text-[var(--text-primary)]">Trò chuyện</h3>
+              </div>
+              <span className="text-[10px] text-[var(--text-muted)]">Chỉ lưu trong phiên</span>
+            </div>
+
+            <div
+              ref={chatListRef}
+              className="max-h-60 min-h-[120px] space-y-2 overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/55 p-3"
+            >
+              {messages.length === 0 ? (
+                <div className="flex min-h-[96px] items-center justify-center text-center text-xs text-[var(--text-muted)]">
+                  Nhắn tin hoặc gửi lời cổ vũ cho bạn cùng phòng nhé ☕
+                </div>
+              ) : (
+                messages.map((msg) => {
+                  const isSelf = msg.clientId === clientId;
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
+                    >
+                      <div className="mb-0.5 flex items-center gap-1.5 px-1 text-[10px] text-[var(--text-muted)]">
+                        {!isSelf && (
+                          <span className="font-medium text-[var(--text-secondary)]">
+                            {msg.from}
+                          </span>
+                        )}
+                        <span>{formatClockHHMM(msg.at)}</span>
+                      </div>
+                      <div
+                        className={`max-w-[85%] rounded-2xl border px-3 py-1.5 text-xs leading-relaxed whitespace-pre-wrap break-words ${
+                          isSelf
+                            ? 'border-[var(--accent-primary)]/30 bg-[var(--accent-primary-soft)] text-[var(--text-primary)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {msg.text}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Quick cozy study cheers */}
             <div className="flex flex-wrap gap-1.5">
               {QUICK_CHEERS.map((msg) => (
                 <button
                   key={msg}
                   type="button"
+                  disabled={connectionStatus !== 'connected'}
                   onClick={() => sendCheer(msg)}
-                  className="inline-flex min-h-[44px] sm:min-h-0 sm:h-8 items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-2.5 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  className="inline-flex min-h-[44px] sm:min-h-0 sm:h-8 items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-2.5 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer"
                 >
                   {msg}
                 </button>
               ))}
             </div>
 
-            {cheers.length > 0 && (
-              <div className="mt-2.5 space-y-1">
-                {cheers.slice(0, 4).map((c) => (
-                  <p
-                    key={c.id}
-                    className="text-[11px] text-[var(--text-secondary)] truncate"
-                  >
-                    <span className="font-semibold text-[var(--text-primary)]">{c.from}:</span>{' '}
-                    {c.text}
-                  </p>
-                ))}
-              </div>
-            )}
+            {/* Chat composer */}
+            <form onSubmit={handleSendChat} className="flex items-center gap-2">
+              <input
+                type="text"
+                data-testid="study-room-chat-input"
+                value={chatInput}
+                maxLength={300}
+                onChange={(e) => setChatInput(e.target.value)}
+                disabled={connectionStatus !== 'connected'}
+                placeholder="Nhắn tin với phòng..."
+                aria-label="Nội dung tin nhắn phòng học"
+                className="min-h-[44px] sm:min-h-0 sm:h-10 flex-1 min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none disabled:opacity-50"
+              />
+              <button
+                type="submit"
+                data-testid="study-room-chat-send"
+                aria-label="Gửi tin nhắn"
+                disabled={!chatInput.trim() || connectionStatus !== 'connected'}
+                className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 sm:h-10 sm:px-3.5 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] text-xs sm:text-sm font-semibold text-[var(--accent-primary-contrast)] hover:opacity-92 disabled:opacity-40 transition-opacity cursor-pointer"
+              >
+                <SendHorizontal className="h-4 w-4 shrink-0" />
+                <span className="hidden sm:inline">Gửi</span>
+              </button>
+            </form>
           </div>
         </div>
       )}
