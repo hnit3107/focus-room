@@ -46,6 +46,8 @@ class AmbientAudioEngine {
   private lastPayload: AudioSyncPayload | null = null;
   private alarmTimer: number | null = null;
   private alarmBus: GainNode | null = null;
+  private scheduledChimeBus: GainNode | null = null;
+  private scheduledOscs: OscillatorNode[] = [];
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -171,17 +173,24 @@ class AmbientAudioEngine {
 
   public playCompletionChime(
     style: ChimeStyle = 'bowl',
-    options?: { gainLevel?: number; targetNode?: AudioNode },
+    options?: { gainLevel?: number; targetNode?: AudioNode; startOffsetSec?: number; trackScheduled?: boolean },
   ): void {
     const ctx = this.ensureContext();
     if (!ctx || !this.compressor) return;
 
-    const now = ctx.currentTime;
+    const now = ctx.currentTime + Math.max(0, options?.startOffsetSec ?? 0);
     const gainLevel = options?.gainLevel ?? 0.34;
     const dest = options?.targetNode ?? this.compressor;
+    const track = Boolean(options?.trackScheduled);
     const chimeGain = ctx.createGain();
     chimeGain.gain.setValueAtTime(gainLevel, now);
     chimeGain.connect(dest);
+
+    const recordOsc = (osc: OscillatorNode) => {
+      if (track) {
+        this.scheduledOscs.push(osc);
+      }
+    };
 
     if (style === 'piano') {
       const lp = ctx.createBiquadFilter();
@@ -209,6 +218,8 @@ class AmbientAudioEngine {
         osc1.connect(g);
         osc2.connect(g);
         g.connect(lp);
+        recordOsc(osc1);
+        recordOsc(osc2);
         osc1.start(start);
         osc2.start(start);
         osc1.stop(start + 1.5);
@@ -247,6 +258,8 @@ class AmbientAudioEngine {
         overtone.connect(og);
         g.connect(chimeGain);
         og.connect(chimeGain);
+        recordOsc(osc);
+        recordOsc(overtone);
         osc.start(t);
         overtone.start(t);
         osc.stop(t + 0.6);
@@ -275,6 +288,7 @@ class AmbientAudioEngine {
 
         osc.connect(g);
         g.connect(chimeGain);
+        recordOsc(osc);
         osc.start(startTime);
         osc.stop(startTime + decay + 0.08);
       });
@@ -284,7 +298,59 @@ class AmbientAudioEngine {
     strikeBell(now + 0.65, 0.72);
   }
 
+  /**
+   * Pre-schedules a hardware-clock completion chime on Web Audio API so the
+   * notification still rings accurately even if JS timers are throttled.
+   */
+  public scheduleCompletionChimeAt(delaySec: number, style: ChimeStyle = 'bowl'): void {
+    this.cancelScheduledCompletionChime();
+    if (!Number.isFinite(delaySec) || delaySec <= 0.1) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor) return;
+
+    const bus = ctx.createGain();
+    bus.gain.setValueAtTime(1, ctx.currentTime);
+    bus.connect(this.compressor);
+    this.scheduledChimeBus = bus;
+    this.scheduledOscs = [];
+
+    this.playCompletionChime(style, {
+      gainLevel: 0.56,
+      targetNode: bus,
+      startOffsetSec: delaySec,
+      trackScheduled: true,
+    });
+  }
+
+  public cancelScheduledCompletionChime(): void {
+    const oscs = this.scheduledOscs;
+    this.scheduledOscs = [];
+    for (const osc of oscs) {
+      try {
+        osc.stop();
+      } catch {
+        // Ignore already-stopped or unstarted oscillators
+      }
+      try {
+        osc.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
+
+    const bus = this.scheduledChimeBus;
+    this.scheduledChimeBus = null;
+    if (bus) {
+      try {
+        bus.disconnect();
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
   public startCompletionAlarm(style: ChimeStyle = 'bowl'): void {
+    this.cancelScheduledCompletionChime();
     this.stopCompletionAlarm();
     const ctx = this.ensureContext();
     if (!ctx || !this.compressor) return;

@@ -70,6 +70,7 @@ interface AudioStoreState {
   youtubeTracks: YoutubeTrack[];
   youtubeMuted: boolean;
   youtubeVolume: number; // 0 to 100
+  updatedAt: number;
 
   // Runtime-only flags (never persisted)
   isEngineActive: boolean;
@@ -120,6 +121,20 @@ function createCustomPresetId(): string {
   return `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+type AudioPrefsDirtyListener = () => void;
+const audioDirtyListeners = new Set<AudioPrefsDirtyListener>();
+
+export function onAudioPrefsDirty(listener: AudioPrefsDirtyListener): () => void {
+  audioDirtyListeners.add(listener);
+  return () => {
+    audioDirtyListeners.delete(listener);
+  };
+}
+
+function emitAudioDirty() {
+  audioDirtyListeners.forEach((fn) => fn());
+}
+
 export const useAudioStore = create<AudioStoreState>()(
   persist(
     (set, get) => ({
@@ -132,6 +147,7 @@ export const useAudioStore = create<AudioStoreState>()(
       youtubeTracks: DEFAULT_YOUTUBE_TRACKS,
       youtubeMuted: false,
       youtubeVolume: 75,
+      updatedAt: 0,
 
       isEngineActive: false,
       sleepEndTime: null,
@@ -254,7 +270,9 @@ export const useAudioStore = create<AudioStoreState>()(
         set({
           customPresets: [...current.customPresets, newPreset],
           activePreset: id,
+          updatedAt: Date.now(),
         });
+        emitAudioDirty();
       },
 
       deleteCustomPreset: (id) => {
@@ -262,7 +280,9 @@ export const useAudioStore = create<AudioStoreState>()(
         set({
           customPresets: current.customPresets.filter((p) => p.id !== id),
           activePreset: current.activePreset === id ? null : current.activePreset,
+          updatedAt: Date.now(),
         });
+        emitAudioDirty();
       },
 
       applyCustomPreset: (id) => {
@@ -311,8 +331,10 @@ export const useAudioStore = create<AudioStoreState>()(
         }
       },
 
-      toggleRainVisual: () =>
-        set((state) => ({ rainVisualEnabled: !state.rainVisualEnabled })),
+      toggleRainVisual: () => {
+        set((state) => ({ rainVisualEnabled: !state.rainVisualEnabled, updatedAt: Date.now() }));
+        emitAudioDirty();
+      },
 
       resumeSavedMix: () => {
         const current = get();
@@ -361,7 +383,9 @@ export const useAudioStore = create<AudioStoreState>()(
         set({
           youtubeTracks: [track, ...current.youtubeTracks],
           playingYoutubeId: id,
+          updatedAt: Date.now(),
         });
+        emitAudioDirty();
         return { ok: true, id, normalizedUrl: track.url };
       },
 
@@ -372,14 +396,19 @@ export const useAudioStore = create<AudioStoreState>()(
           youtubeTracks: state.youtubeTracks.map((t) =>
             t.id === id ? { ...t, title: trimmed } : t,
           ),
+          updatedAt: Date.now(),
         }));
+        emitAudioDirty();
       },
 
-      removeYoutubeTrack: (id) =>
+      removeYoutubeTrack: (id) => {
         set((state) => ({
           youtubeTracks: state.youtubeTracks.filter((t) => t.id !== id),
           playingYoutubeId: state.playingYoutubeId === id ? null : state.playingYoutubeId,
-        })),
+          updatedAt: Date.now(),
+        }));
+        emitAudioDirty();
+      },
 
       playYoutubeTrack: (id) => set({ playingYoutubeId: id }),
     }),
@@ -398,6 +427,7 @@ export const useAudioStore = create<AudioStoreState>()(
         youtubeTracks: state.youtubeTracks,
         youtubeMuted: state.youtubeMuted,
         youtubeVolume: state.youtubeVolume,
+        updatedAt: state.updatedAt,
       }),
       // Safe backward-compatible merge for v1/v2 localStorage
       merge: (persistedState, currentState) => {
@@ -428,6 +458,7 @@ export const useAudioStore = create<AudioStoreState>()(
             typeof saved.youtubeVolume === 'number'
               ? Math.max(0, Math.min(100, saved.youtubeVolume))
               : 75,
+          updatedAt: typeof saved.updatedAt === 'number' ? saved.updatedAt : 0,
           // Never force audio active on initial page load
           isEngineActive: false,
           sleepEndTime: null,

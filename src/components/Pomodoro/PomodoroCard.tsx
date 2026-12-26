@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { PomodoroMode } from '../../types';
 import { MODE_LABELS, usePomodoroStore } from '../../stores/usePomodoroStore';
+import { usePomodoroRuntimeStore } from '../../stores/usePomodoroRuntimeStore';
 import { formatTimer } from '../../utils/format';
 import { openWebMiniTimer } from '../../utils/webMiniTimer';
 import { DurationPopover } from './DurationPopover';
@@ -24,27 +25,28 @@ const MODES: PomodoroMode[] = ['focus', 'shortBreak', 'longBreak'];
 const BASE_TITLE = BRAND_TITLE;
 
 export function PomodoroCard() {
-  const mode = usePomodoroStore((s) => s.mode);
-  const status = usePomodoroStore((s) => s.status);
+  // Config store
   const durations = usePomodoroStore((s) => s.durations);
-  const remainingMs = usePomodoroStore((s) => s.remainingMs);
-  const lastNotice = usePomodoroStore((s) => s.lastNotice);
-  const alarmRinging = usePomodoroStore((s) => s.alarmRinging);
-  const alarmMessage = usePomodoroStore((s) => s.alarmMessage);
-  const stopAlarm = usePomodoroStore((s) => s.stopAlarm);
   const completedFocusCount = usePomodoroStore((s) => s.completedFocusCount);
   const cyclesBeforeLongBreak = usePomodoroStore((s) => s.cyclesBeforeLongBreak);
   const setCompletedFocusCount = usePomodoroStore((s) => s.setCompletedFocusCount);
 
-  const setMode = usePomodoroStore((s) => s.setMode);
-  const start = usePomodoroStore((s) => s.start);
-  const pause = usePomodoroStore((s) => s.pause);
-  const reset = usePomodoroStore((s) => s.reset);
-  const finishEarly = usePomodoroStore((s) => s.finishEarly);
-  const syncTick = usePomodoroStore((s) => s.syncTick);
-  const clearNotice = usePomodoroStore((s) => s.clearNotice);
-  const setZenOpen = usePomodoroStore((s) => s.setZenOpen);
-  const getElapsedFocusMs = usePomodoroStore((s) => s.getElapsedFocusMs);
+  // Runtime store (never triggers cloud sync)
+  const mode = usePomodoroRuntimeStore((s) => s.mode);
+  const status = usePomodoroRuntimeStore((s) => s.status);
+  const remainingMs = usePomodoroRuntimeStore((s) => s.remainingMs);
+  const lastNotice = usePomodoroRuntimeStore((s) => s.lastNotice);
+  const alarmRinging = usePomodoroRuntimeStore((s) => s.alarmRinging);
+  const alarmMessage = usePomodoroRuntimeStore((s) => s.alarmMessage);
+  const stopAlarm = usePomodoroRuntimeStore((s) => s.stopAlarm);
+  const setMode = usePomodoroRuntimeStore((s) => s.setMode);
+  const start = usePomodoroRuntimeStore((s) => s.start);
+  const pause = usePomodoroRuntimeStore((s) => s.pause);
+  const reset = usePomodoroRuntimeStore((s) => s.reset);
+  const finishEarly = usePomodoroRuntimeStore((s) => s.finishEarly);
+  const clearNotice = usePomodoroRuntimeStore((s) => s.clearNotice);
+  const setZenOpen = usePomodoroRuntimeStore((s) => s.setZenOpen);
+  const getElapsedFocusMs = usePomodoroRuntimeStore((s) => s.getElapsedFocusMs);
 
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [miniHint, setMiniHint] = useState<string | null>(null);
@@ -61,22 +63,6 @@ export function PomodoroCard() {
       setMiniHint(res.reason);
     }
   };
-
-  useEffect(() => {
-    if (status !== 'running') return;
-    const interval = window.setInterval(syncTick, 250);
-    return () => window.clearInterval(interval);
-  }, [status, syncTick]);
-
-  useEffect(() => {
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        syncTick();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [syncTick]);
 
   const timeText = formatTimer(remainingMs);
 
@@ -117,15 +103,15 @@ export function PomodoroCard() {
   return (
     <section
       aria-label="Đồng hồ Pomodoro"
-      className="surface-card rounded-3xl p-5 sm:p-7 relative"
+      className="surface-card rounded-3xl p-4 sm:p-7 relative"
     >
-      {/* Top row: Mode pills, Zen button & Settings button */}
-      <div className="flex items-center justify-between gap-2 relative">
+      {/* Top row: 1-line mode tabs on mobile + action icons (>=44px touch targets on mobile) */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between relative">
         <GlidingHighlightGroup
           dataTestId="pomodoro-tabs-glider"
           role="tablist"
           ariaLabel="Chế độ Pomodoro"
-          className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1"
+          className="grid grid-cols-3 sm:inline-flex items-center gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1 w-full sm:w-auto"
         >
           {MODES.map((item) => {
             const active = item === mode;
@@ -136,7 +122,7 @@ export function PomodoroCard() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setMode(item)}
-                className={`rounded-xl px-2.5 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-all cursor-pointer whitespace-nowrap ${
+                className={`min-h-[44px] sm:min-h-0 rounded-xl px-2 sm:px-3.5 py-1.5 text-xs sm:text-sm font-medium transition-all cursor-pointer whitespace-nowrap text-center ${
                   active
                     ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm border border-[var(--border-subtle)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent'
@@ -148,13 +134,13 @@ export function PomodoroCard() {
           })}
         </GlidingHighlightGroup>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center justify-end gap-2 sm:gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => void handleEnterMiniMode()}
             aria-label="Thu gọn thành đồng hồ nổi"
             title="Chạy nền & hiện đồng hồ nổi"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
           >
             <PictureInPicture2 className="h-4 w-4" strokeWidth={1.85} />
           </button>
@@ -164,7 +150,7 @@ export function PomodoroCard() {
             onClick={() => setZenOpen(true)}
             aria-label="Chế độ Zen toàn màn hình"
             title="Chế độ Zen (phím F)"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
           >
             <Maximize2 className="h-4 w-4" strokeWidth={1.85} />
           </button>
@@ -176,7 +162,7 @@ export function PomodoroCard() {
             aria-label="Tùy chỉnh thời lượng"
             aria-expanded={popoverOpen}
             title="Cài đặt phiên & chuông"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+            className="flex h-11 w-11 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
           >
             <SlidersHorizontal className="h-4 w-4" strokeWidth={1.85} />
           </button>
@@ -190,7 +176,7 @@ export function PomodoroCard() {
       </div>
 
       {/* Center circular progress ring & tabular timer */}
-      <div className="mt-6 flex flex-col items-center">
+      <div className="mt-5 sm:mt-6 flex flex-col items-center">
         <div className="relative flex h-[248px] w-[248px] sm:h-[268px] sm:w-[268px] items-center justify-center">
           <svg
             viewBox="0 0 260 260"
@@ -246,6 +232,8 @@ export function PomodoroCard() {
             <div
               className="font-mono-timer text-5xl sm:text-[58px] font-medium tracking-tight text-[var(--text-primary)] leading-none"
               aria-live="off"
+              data-testid="pomodoro-clock"
+              data-status={status}
             >
               {timeText}
             </div>
@@ -255,12 +243,12 @@ export function PomodoroCard() {
               onClick={() => setPopoverOpen((v) => !v)}
               aria-label="Chỉnh thời lượng và số phiên"
               title="Nhấp để chỉnh thời lượng & số phiên"
-              className="mt-2 rounded-lg px-2 py-0.5 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--accent-primary)] transition-colors tabular-nums cursor-pointer"
+              className="mt-2 rounded-lg px-2 py-1 text-xs text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--accent-primary)] transition-colors tabular-nums cursor-pointer"
             >
               Phiên {durations[mode]} phút
             </button>
 
-            {/* Interactive Pomodoro cycle tracker (click dots to adjust progress) */}
+            {/* Interactive Pomodoro cycle tracker */}
             <div className="mt-1.5 flex items-center gap-2">
               <div
                 className="flex items-center gap-1"
@@ -280,7 +268,7 @@ export function PomodoroCard() {
                       aria-label={`Đặt tiến độ chu kỳ phiên ${dotNum}`}
                       aria-pressed={filled}
                       title={`Chạm để đặt ${dotNum}/${cyclesBeforeLongBreak} phiên`}
-                      className="flex h-4 w-4 items-center justify-center rounded-full hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+                      className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
                     >
                       <span
                         aria-hidden="true"
@@ -309,7 +297,7 @@ export function PomodoroCard() {
           </div>
         </div>
 
-        {/* Action controls */}
+        {/* Action controls (>=44px height everywhere) */}
         <GlidingHighlightGroup
           dataTestId="pomodoro-actions-glider"
           className="mt-5 flex flex-wrap items-center justify-center gap-2.5"
@@ -388,7 +376,7 @@ export function PomodoroCard() {
             type="button"
             data-testid="stop-alarm-btn"
             onClick={stopAlarm}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-danger)] px-3.5 text-xs font-semibold text-white shadow-sm hover:opacity-92 cursor-pointer"
+            className="inline-flex min-h-[44px] sm:min-h-0 sm:h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent-danger)] px-4 text-xs font-semibold text-white shadow-sm hover:opacity-92 cursor-pointer"
           >
             <BellOff className="h-3.5 w-3.5" strokeWidth={2} />
             <span>Tắt chuông</span>
@@ -406,7 +394,7 @@ export function PomodoroCard() {
             type="button"
             onClick={() => setMiniHint(null)}
             aria-label="Ẩn gợi ý"
-            className="rounded-lg p-1 hover:bg-black/10 cursor-pointer shrink-0"
+            className="rounded-lg p-1.5 hover:bg-black/10 cursor-pointer shrink-0"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -426,7 +414,7 @@ export function PomodoroCard() {
             type="button"
             onClick={clearNotice}
             aria-label="Ẩn thông báo"
-            className="rounded-lg p-1 hover:bg-black/10 cursor-pointer shrink-0"
+            className="rounded-lg p-1.5 hover:bg-black/10 cursor-pointer shrink-0"
           >
             <X className="h-3.5 w-3.5" />
           </button>

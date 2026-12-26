@@ -6,6 +6,7 @@ interface ThemeState {
   theme: ThemeMode;
   blobCursorEnabled: boolean;
   miniTimerOnMinimize: boolean;
+  updatedAt: number;
   toggleTheme: () => void;
   setTheme: (theme: ThemeMode) => void;
   toggleBlobCursor: () => void;
@@ -16,14 +17,15 @@ export const useThemeStore = create<ThemeState>()(
   persist(
     (set) => ({
       theme: 'dark',
-      blobCursorEnabled: true,
+      blobCursorEnabled: false, // Off by default per user preference
       miniTimerOnMinimize: true,
+      updatedAt: 0,
       toggleTheme: () =>
-        set((state) => {
-          const next: ThemeMode = state.theme === 'dark' ? 'light' : 'dark';
-          return { theme: next };
-        }),
-      setTheme: (theme) => set({ theme }),
+        set((state) => ({
+          theme: state.theme === 'dark' ? 'light' : 'dark',
+          updatedAt: Date.now(),
+        })),
+      setTheme: (theme) => set({ theme, updatedAt: Date.now() }),
       toggleBlobCursor: () =>
         set((state) => ({ blobCursorEnabled: !state.blobCursorEnabled })),
       toggleMiniTimerOnMinimize: () =>
@@ -32,17 +34,27 @@ export const useThemeStore = create<ThemeState>()(
     {
       name: 'focus-room:theme',
       storage: createJSONStorage(() => localStorage),
-      version: 2,
-      migrate: (persisted) => persisted as Partial<ThemeState>,
+      version: 3,
+      migrate: (persisted, version) => {
+        const saved = (persisted ?? {}) as Partial<ThemeState>;
+        if (version < 3) {
+          return {
+            ...saved,
+            blobCursorEnabled: false,
+          };
+        }
+        return saved;
+      },
       merge: (persisted, current) => {
         const saved = (persisted ?? {}) as Partial<ThemeState>;
         return {
           ...current,
           ...saved,
           blobCursorEnabled:
-            typeof saved.blobCursorEnabled === 'boolean' ? saved.blobCursorEnabled : true,
+            typeof saved.blobCursorEnabled === 'boolean' ? saved.blobCursorEnabled : false,
           miniTimerOnMinimize:
             typeof saved.miniTimerOnMinimize === 'boolean' ? saved.miniTimerOnMinimize : true,
+          updatedAt: typeof saved.updatedAt === 'number' ? saved.updatedAt : 0,
         };
       },
     },

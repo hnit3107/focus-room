@@ -1,4 +1,5 @@
 import { MODE_LABELS, usePomodoroStore } from '../stores/usePomodoroStore';
+import { usePomodoroRuntimeStore } from '../stores/usePomodoroRuntimeStore';
 import { useThemeStore } from '../stores/useThemeStore';
 import { formatTimer } from './format';
 
@@ -121,11 +122,12 @@ export async function openWebMiniTimer(): Promise<{ ok: boolean; reason?: string
     const hgStreamEl = doc.getElementById('hgStream')!;
 
     const render = () => {
-      const pomo = usePomodoroStore.getState();
+      const config = usePomodoroStore.getState();
+      const pomo = usePomodoroRuntimeStore.getState();
       const theme = useThemeStore.getState().theme;
       doc.body.className = theme;
 
-      const totalMs = Math.max(1, pomo.durations[pomo.mode]) * 60_000;
+      const totalMs = Math.max(1, config.durations[pomo.mode]) * 60_000;
       const p = pomo.alarmRinging ? 1 : Math.max(0, Math.min(1, 1 - pomo.remainingMs / totalMs));
       const chamberH = 13.1;
       sandTopEl.setAttribute('y', (6.5 + p * chamberH).toFixed(2));
@@ -171,7 +173,7 @@ export async function openWebMiniTimer(): Promise<{ ok: boolean; reason?: string
     };
 
     const onAction = () => {
-      const pomo = usePomodoroStore.getState();
+      const pomo = usePomodoroRuntimeStore.getState();
       if (pomo.alarmRinging) {
         pomo.stopAlarm();
       } else if (pomo.status === 'running') {
@@ -182,7 +184,7 @@ export async function openWebMiniTimer(): Promise<{ ok: boolean; reason?: string
     };
 
     actionBtn.addEventListener('click', onAction);
-    const unsubPomo = usePomodoroStore.subscribe(render);
+    const unsubPomo = usePomodoroRuntimeStore.subscribe(render);
     const unsubTheme = useThemeStore.subscribe(render);
     const onUnload = () => cleanupPip();
     pipWin.addEventListener('pagehide', onUnload);

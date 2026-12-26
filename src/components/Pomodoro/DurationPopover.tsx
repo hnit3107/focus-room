@@ -3,10 +3,10 @@ import { Bell, X } from 'lucide-react';
 import type { ChimeStyle, PomodoroMode } from '../../types';
 import {
   CHIME_LABELS,
-  DEFAULT_DURATIONS,
   MODE_LABELS,
   usePomodoroStore,
 } from '../../stores/usePomodoroStore';
+import { NumericDraftInput } from '../UI/NumericDraftInput';
 
 interface DurationPopoverProps {
   isOpen: boolean;
@@ -28,6 +28,7 @@ export function DurationPopover({ isOpen, onClose, anchorRef }: DurationPopoverP
   const chimeStyle = usePomodoroStore((s) => s.chimeStyle);
   const setChimeStyle = usePomodoroStore((s) => s.setChimeStyle);
   const previewChime = usePomodoroStore((s) => s.previewChime);
+  const resetDefaults = usePomodoroStore((s) => s.resetDefaults);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -61,19 +62,12 @@ export function DurationPopover({ isOpen, onClose, anchorRef }: DurationPopoverP
 
   if (!isOpen) return null;
 
-  const handleResetDefaults = () => {
-    setDuration('focus', DEFAULT_DURATIONS.focus);
-    setDuration('shortBreak', DEFAULT_DURATIONS.shortBreak);
-    setDuration('longBreak', DEFAULT_DURATIONS.longBreak);
-    setCyclesBeforeLongBreak(4);
-  };
-
   return (
     <div
       ref={panelRef}
       role="dialog"
       aria-label="Tùy chỉnh thời lượng Pomodoro"
-      className="absolute right-0 top-12 z-30 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-popover)]"
+      className="absolute right-0 top-[104px] sm:top-12 z-30 w-72 max-w-[calc(100vw-2rem)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-[var(--shadow-popover)]"
     >
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-semibold text-[var(--text-primary)]">
@@ -83,13 +77,13 @@ export function DurationPopover({ isOpen, onClose, anchorRef }: DurationPopoverP
           type="button"
           onClick={onClose}
           aria-label="Đóng tùy chỉnh thời lượng"
-          className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+          className="rounded-lg p-1.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Durations */}
+      {/* Durations (draft numeric inputs commit on blur/Enter) */}
       <div className="space-y-2.5">
         {MODES.map((mode) => (
           <label key={mode} className="flex items-center justify-between gap-3 text-sm">
@@ -99,26 +93,23 @@ export function DurationPopover({ isOpen, onClose, anchorRef }: DurationPopoverP
                 type="button"
                 aria-label={`Giảm ${MODE_LABELS[mode]}`}
                 onClick={() => setDuration(mode, durations[mode] - 1)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 −
               </button>
-              <input
-                type="number"
+              <NumericDraftInput
+                value={durations[mode]}
                 min={1}
                 max={120}
-                value={durations[mode]}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  if (!Number.isNaN(val) && val >= 1) setDuration(mode, val);
-                }}
-                className="font-mono-timer h-7 w-12 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-center text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                ariaLabel={`Thời lượng ${MODE_LABELS[mode]} (phút)`}
+                onCommit={(val) => setDuration(mode, val)}
+                className="font-mono-timer h-9 sm:h-7 w-12 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-center text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
               />
               <button
                 type="button"
                 aria-label={`Tăng ${MODE_LABELS[mode]}`}
                 onClick={() => setDuration(mode, durations[mode] + 1)}
-                className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 +
               </button>
@@ -133,26 +124,23 @@ export function DurationPopover({ isOpen, onClose, anchorRef }: DurationPopoverP
               type="button"
               aria-label="Giảm số phiên mỗi chu kỳ"
               onClick={() => setCyclesBeforeLongBreak(cyclesBeforeLongBreak - 1)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               −
             </button>
-            <input
-              type="number"
+            <NumericDraftInput
+              value={cyclesBeforeLongBreak}
               min={1}
               max={8}
-              value={cyclesBeforeLongBreak}
-              onChange={(e) => {
-                const val = Number(e.target.value);
-                if (!Number.isNaN(val) && val >= 1) setCyclesBeforeLongBreak(val);
-              }}
-              className="font-mono-timer h-7 w-12 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-center text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+              ariaLabel="Số phiên mỗi chu kỳ"
+              onCommit={(val) => setCyclesBeforeLongBreak(val)}
+              className="font-mono-timer h-9 sm:h-7 w-12 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-center text-sm text-[var(--text-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
             />
             <button
               type="button"
               aria-label="Tăng số phiên mỗi chu kỳ"
               onClick={() => setCyclesBeforeLongBreak(cyclesBeforeLongBreak + 1)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
             >
               +
             </button>
@@ -173,15 +161,15 @@ export function DurationPopover({ isOpen, onClose, anchorRef }: DurationPopoverP
             aria-checked={autoAdvance}
             aria-label="Tự động chuyển phiên"
             onClick={() => setAutoAdvance(!autoAdvance)}
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+            className={`relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
               autoAdvance
                 ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)]'
                 : 'border-[var(--border-strong)] bg-[var(--bg-elevated)]'
             }`}
           >
             <span
-              className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
-                autoAdvance ? 'translate-x-[17px]' : 'translate-x-[2px]'
+              className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+                autoAdvance ? 'translate-x-[19px]' : 'translate-x-[2px]'
               }`}
             />
           </button>
@@ -198,7 +186,7 @@ export function DurationPopover({ isOpen, onClose, anchorRef }: DurationPopoverP
           <button
             type="button"
             onClick={() => previewChime(chimeStyle)}
-            className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-1 text-[11px] font-medium text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] cursor-pointer shrink-0"
           >
             <Bell className="h-3 w-3" />
             Nghe thử
@@ -216,7 +204,7 @@ export function DurationPopover({ isOpen, onClose, anchorRef }: DurationPopoverP
                   setChimeStyle(style);
                   previewChime(style);
                 }}
-                className={`rounded-lg border px-1.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[36px] sm:min-h-0 rounded-lg border px-1.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   active
                     ? 'border-[var(--accent-primary)] bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -231,8 +219,8 @@ export function DurationPopover({ isOpen, onClose, anchorRef }: DurationPopoverP
 
       <button
         type="button"
-        onClick={handleResetDefaults}
-        className="mt-3.5 w-full rounded-lg border border-[var(--border-subtle)] py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+        onClick={resetDefaults}
+        className="mt-3.5 w-full min-h-[40px] sm:min-h-0 rounded-lg border border-[var(--border-subtle)] py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
       >
         Về mặc định (25 / 5 / 15)
       </button>

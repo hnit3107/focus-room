@@ -113,7 +113,7 @@ export function Header() {
   };
 
   return (
-    <header className="relative flex items-center justify-between gap-2 pb-5 border-b border-[var(--border-subtle)]">
+    <header className="relative flex flex-wrap items-center justify-between gap-2.5 pb-5 border-b border-[var(--border-subtle)]">
       <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
         <span
           aria-hidden="true"
@@ -123,14 +123,14 @@ export function Header() {
         </span>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-            <h1 className="font-serif-display text-lg sm:text-2xl font-medium tracking-tight text-[var(--text-primary)] leading-tight truncate">
+            <h1 className="font-serif-display text-lg sm:text-2xl font-medium tracking-tight text-[var(--text-primary)] leading-tight whitespace-nowrap">
               {BRAND.appName}
             </h1>
             <span className="font-mono-timer hidden sm:inline-flex shrink-0 rounded-md border border-[var(--accent-primary)]/30 bg-[var(--accent-primary-soft)] px-1.5 py-0.5 text-[10px] sm:text-[11px] font-medium text-[var(--accent-primary)] leading-none">
               by {BRAND.name}
             </span>
           </div>
-          <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+          <p className="text-xs sm:text-sm text-[var(--text-secondary)] whitespace-nowrap">
             <span className="sm:hidden">Góc bàn yên tĩnh • {BRAND.name}</span>
             <span className="hidden sm:inline">Góc bàn yên tĩnh • Offline 100%</span>
           </p>
@@ -155,7 +155,7 @@ export function Header() {
                 : `${user.email} — Đồng bộ cloud`
               : 'Đăng nhập để đồng bộ'
           }
-          className={`inline-flex h-9 sm:h-10 items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+          className={`inline-flex h-11 w-11 sm:h-10 sm:w-auto items-center justify-center gap-1.5 rounded-xl border sm:px-3 text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
             user
               ? syncStatus === 'error'
                 ? 'border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
@@ -187,7 +187,7 @@ export function Header() {
           aria-label={isMuted ? 'Bật lại âm thanh nền' : 'Tắt âm thanh nền'}
           aria-pressed={isMuted}
           title={isMuted ? 'Bật lại âm thanh nền (M)' : 'Tắt âm thanh nền (M)'}
-          className={`inline-flex h-9 sm:h-10 items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-sm font-medium transition-colors cursor-pointer ${
+          className={`inline-flex h-11 w-11 sm:h-10 sm:w-auto items-center justify-center gap-1.5 rounded-xl border sm:px-3 text-sm font-medium transition-colors cursor-pointer ${
             isMuted
               ? 'border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
               : isSoundPlaying
@@ -210,7 +210,7 @@ export function Header() {
             aria-label={youtubeMuted ? 'Bật tiếng nhạc YouTube' : 'Tắt tiếng nhạc YouTube'}
             aria-pressed={youtubeMuted}
             title={youtubeMuted ? 'Bật tiếng nhạc YouTube' : 'Tắt tiếng nhạc YouTube'}
-            className={`inline-flex h-9 sm:h-10 items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 text-sm font-medium transition-colors cursor-pointer ${
+            className={`inline-flex h-11 w-11 sm:h-10 sm:w-auto items-center justify-center gap-1.5 rounded-xl border sm:px-3 text-sm font-medium transition-colors cursor-pointer ${
               youtubeMuted
                 ? 'border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
                 : 'border-[var(--accent-primary)]/40 bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
@@ -232,7 +232,7 @@ export function Header() {
             theme === 'dark' ? 'Chuyển sang chế độ Giấy ban ngày' : 'Chuyển sang chế độ Đèn bàn tối'
           }
           title={theme === 'dark' ? 'Giấy ban ngày' : 'Đèn bàn tối'}
-          className="inline-flex h-9 sm:h-10 items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 sm:px-3 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
+          className="inline-flex h-11 w-11 sm:h-10 sm:w-auto items-center justify-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] sm:px-3 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
         >
           {theme === 'dark' ? (
             <>
@@ -260,7 +260,7 @@ export function Header() {
           aria-label="Tiện ích và sao lưu dữ liệu"
           aria-expanded={menuOpen}
           title="Tiện ích & Sao lưu"
-          className="inline-flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
+          className="inline-flex h-11 w-11 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
         >
           <Settings2 className="h-4 w-4" strokeWidth={1.85} />
         </button>

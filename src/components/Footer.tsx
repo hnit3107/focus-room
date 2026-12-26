@@ -99,7 +99,7 @@ export function Footer() {
             href={BRAND.emailHref}
             data-glide-item
             title={`Gửi email tới ${BRAND.email}`}
-            className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+            className="inline-flex min-h-[44px] sm:min-h-0 sm:h-9 max-w-full items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
           >
             <Mail className="h-3.5 w-3.5 shrink-0 text-[var(--accent-primary)]" strokeWidth={1.85} />
             <span className="truncate">{BRAND.email}</span>
@@ -111,7 +111,7 @@ export function Footer() {
             aria-label={`Sao chép địa chỉ email ${BRAND.name}`}
             aria-live="polite"
             title={copied ? 'Đã sao chép email' : 'Sao chép email'}
-            className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors cursor-pointer ${
+            className={`inline-flex min-h-[44px] sm:min-h-0 sm:h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors cursor-pointer ${
               copied
                 ? 'border-[var(--accent-secondary)]/45 bg-[var(--accent-secondary-soft)] text-[var(--accent-secondary)]'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
@@ -136,7 +136,7 @@ export function Footer() {
             rel="noopener noreferrer"
             data-glide-item
             title={`GitHub của ${BRAND.name} (${BRAND.githubUrl})`}
-            className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
+            className="inline-flex min-h-[44px] sm:min-h-0 sm:h-9 max-w-full items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors"
           >
             <GithubMarkIcon className="h-3.5 w-3.5 shrink-0 text-[var(--text-primary)]" />
             <span className="truncate">{BRAND.githubDisplay}</span>

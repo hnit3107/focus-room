@@ -59,8 +59,10 @@ export interface StickyNote {
   color: NoteColor;
   completed: boolean;
   rotation: number; // -1.5 to +1.5 degrees
+  orderIndex?: number;
   createdAt: number;
   updatedAt: number;
+  deletedAt?: number | null;
   tag?: NoteTag;
   estimatedSessions?: number;
   completedSessions?: number;

@@ -2,79 +2,31 @@ import { create } from 'zustand';
 import type { User } from '@supabase/supabase-js';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { useThemeStore } from './useThemeStore';
-import { useAudioStore } from './useAudioStore';
+import { onAudioPrefsDirty } from './useAudioStore';
 import { usePomodoroStore } from './usePomodoroStore';
-import { useNotesStore } from './useNotesStore';
-import { useHistoryStore } from './useHistoryStore';
+import { onNotesDirty } from './useNotesStore';
+import { onHistoryDirty } from './useHistoryStore';
+import { resetLocalStoresForSignOut } from '../utils/syncSnapshot';
 import {
-  applyCloudSnapshot,
-  collectCloudSnapshot,
-  resetLocalStoresForSignOut,
-} from '../utils/syncSnapshot';
+  clearDirtyQueue,
+  hasPendingDirty,
+  performPerRecordSync,
+  pushDirtyRecordsOnly,
+  readDirtyQueue,
+  writeDirtyQueue,
+} from '../utils/recordSync';
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
 
-interface SyncMeta {
-  userId: string;
-  pendingUpload: boolean;
-  localUpdatedAt: number;
-  lastCloudUpdatedAt: number | null;
-}
-
-const SYNC_META_KEY = 'focus-room-sync-meta-v1';
-
 const OFFLINE_PENDING_MSG =
-  'Đang ngoại tuyến • Đã lưu trên máy, sẽ tự đồng bộ khi có mạng.';
-const OFFLINE_READONLY_MSG =
-  'Đang ngoại tuyến • Đang dùng bản lưu trên máy.';
+  'Đang ngoại tuyến • Đã lưu trên máy, sẽ tự đồng bộ từng bản ghi khi có mạng.';
+const OFFLINE_READONLY_MSG = 'Đang ngoại tuyến • Đang dùng bản lưu trên máy.';
 const SYNC_ERROR_MSG =
-  'Đồng bộ thất bại • Đã lưu trên máy, sẽ tự thử lại khi có mạng.';
+  'Đồng bộ thất bại • Thay đổi vẫn lưu trên máy, sẽ tự thử lại khi có mạng.';
 
 function isOnline(): boolean {
   if (typeof navigator === 'undefined') return true;
   return navigator.onLine !== false;
-}
-
-function readSyncMeta(): SyncMeta | null {
-  try {
-    const raw = window.localStorage.getItem(SYNC_META_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<SyncMeta>;
-    if (
-      typeof parsed.userId === 'string' &&
-      typeof parsed.pendingUpload === 'boolean' &&
-      typeof parsed.localUpdatedAt === 'number'
-    ) {
-      return {
-        userId: parsed.userId,
-        pendingUpload: parsed.pendingUpload,
-        localUpdatedAt: parsed.localUpdatedAt,
-        lastCloudUpdatedAt:
-          typeof parsed.lastCloudUpdatedAt === 'number'
-            ? parsed.lastCloudUpdatedAt
-            : null,
-      };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function writeSyncMeta(meta: SyncMeta): void {
-  try {
-    window.localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta));
-  } catch {
-    // Ignore storage quota or privacy-mode errors
-  }
-}
-
-function clearSyncMeta(): void {
-  try {
-    window.localStorage.removeItem(SYNC_META_KEY);
-  } catch {
-    // Ignore storage errors
-  }
 }
 
 interface AuthResult {
@@ -99,12 +51,15 @@ interface AuthStoreState {
   signOut: () => Promise<void>;
   pullFromCloud: (userId: string) => Promise<void>;
   pushToCloud: () => Promise<boolean>;
-  scheduleSync: () => void;
+  markDirty: (patch: {
+    prefs?: boolean;
+    noteIds?: string[];
+    dateKeys?: string[];
+  }) => void;
 }
 
 let isApplyingCloud = false;
 let syncTimer: number | null = null;
-let lastSyncedSerialized: string | null = null;
 
 function mapAuthErrorVi(message: string): string {
   const lower = message.toLowerCase();
@@ -161,11 +116,7 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
       if (!currentUser || !isOnline()) return;
       if (get().syncStatus === 'syncing') return;
 
-      const meta = readSyncMeta();
-      const pending =
-        get().hasPendingOfflineChanges ||
-        Boolean(meta && meta.userId === currentUser.id && meta.pendingUpload);
-
+      const pending = hasPendingDirty(readDirtyQueue(), currentUser.id);
       if (pending) {
         void get().pushToCloud();
       } else if (get().syncStatus === 'offline' || get().syncStatus === 'error') {
@@ -173,9 +124,7 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
       }
     };
 
-    const handleOnline = () => {
-      flushOrRecover();
-    };
+    const handleOnline = () => flushOrRecover();
 
     const handleOffline = () => {
       if (cancelled) return;
@@ -185,10 +134,7 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
         window.clearTimeout(syncTimer);
         syncTimer = null;
       }
-      const meta = readSyncMeta();
-      const pending =
-        get().hasPendingOfflineChanges ||
-        Boolean(meta && meta.userId === currentUser.id && meta.pendingUpload);
+      const pending = hasPendingDirty(readDirtyQueue(), currentUser.id);
       set({
         syncStatus: 'offline',
         hasPendingOfflineChanges: pending,
@@ -210,18 +156,11 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
     void supabase.auth.getSession().then(({ data }) => {
       if (cancelled) return;
       const sessionUser = data.session?.user ?? null;
-      const meta = readSyncMeta();
-      const hasPending = Boolean(
-        sessionUser && meta && meta.userId === sessionUser.id && meta.pendingUpload,
-      );
+      const hasPending = sessionUser ? hasPendingDirty(readDirtyQueue(), sessionUser.id) : false;
       set({
         user: sessionUser,
         initialized: true,
         hasPendingOfflineChanges: hasPending,
-        lastSyncedAt:
-          sessionUser && meta && meta.userId === sessionUser.id
-            ? meta.lastCloudUpdatedAt
-            : null,
       });
       if (sessionUser) {
         void get().pullFromCloud(sessionUser.id);
@@ -235,7 +174,6 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
       set({ user: nextUser, initialized: true });
 
       if (event === 'SIGNED_OUT' || !nextUser) {
-        lastSyncedSerialized = null;
         if (syncTimer !== null) {
           window.clearTimeout(syncTimer);
           syncTimer = null;
@@ -250,7 +188,6 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
       }
 
       if (event === 'SIGNED_IN' && nextUser.id !== prevUserId) {
-        // Defer cloud pull out of the auth callback lock
         window.setTimeout(() => {
           if (!cancelled && get().user?.id === nextUser.id) {
             void get().pullFromCloud(nextUser.id);
@@ -333,7 +270,6 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
       syncTimer = null;
     }
 
-    // Flush latest changes only when online before leaving the account
     if (get().user && isOnline()) {
       await get().pushToCloud();
     }
@@ -346,7 +282,7 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
       }
     }
 
-    clearSyncMeta();
+    clearDirtyQueue();
 
     isApplyingCloud = true;
     try {
@@ -355,7 +291,6 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
       isApplyingCloud = false;
     }
 
-    lastSyncedSerialized = null;
     set({
       user: null,
       syncStatus: 'idle',
@@ -369,86 +304,35 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
   pullFromCloud: async (userId) => {
     if (!supabase) return;
 
-    const meta = readSyncMeta();
-    const hasLocalPending = Boolean(meta && meta.userId === userId && meta.pendingUpload);
-
+    const pending = hasPendingDirty(readDirtyQueue(), userId);
     if (!isOnline()) {
       set({
         syncStatus: 'offline',
-        hasPendingOfflineChanges: hasLocalPending,
-        syncError: hasLocalPending ? OFFLINE_PENDING_MSG : OFFLINE_READONLY_MSG,
+        hasPendingOfflineChanges: pending,
+        syncError: pending ? OFFLINE_PENDING_MSG : OFFLINE_READONLY_MSG,
       });
       return;
     }
 
     set({ syncStatus: 'syncing', syncError: null });
-
-    let data: { data: unknown; updated_at: string | null } | null = null;
-    let error: unknown = null;
-
+    isApplyingCloud = true;
     try {
-      const res = await supabase
-        .from('user_focus_data')
-        .select('data, updated_at')
-        .eq('user_id', userId)
-        .maybeSingle();
-      data = res.data;
-      error = res.error;
-    } catch (err) {
-      error = err;
-    }
-
-    if (error) {
-      const online = isOnline();
-      set({
-        syncStatus: online ? 'error' : 'offline',
-        hasPendingOfflineChanges: hasLocalPending,
-        syncError: online
-          ? 'Không tải được dữ liệu cloud. Vẫn giữ bản cục bộ.'
-          : hasLocalPending
-            ? OFFLINE_PENDING_MSG
-            : OFFLINE_READONLY_MSG,
-      });
-      return;
-    }
-
-    if (data && data.data && typeof data.data === 'object' && Object.keys(data.data).length > 0) {
-      const cloudTs = data.updated_at ? new Date(data.updated_at).getTime() : 0;
-
-      // Offline-first protection: never let an older cloud snapshot overwrite newer local offline progress
-      if (
-        hasLocalPending &&
-        meta &&
-        (meta.localUpdatedAt >= cloudTs || cloudTs <= (meta.lastCloudUpdatedAt ?? 0))
-      ) {
-        await get().pushToCloud();
-        return;
-      }
-
-      isApplyingCloud = true;
-      try {
-        applyCloudSnapshot(data.data);
-      } finally {
-        isApplyingCloud = false;
-      }
-
-      const resolvedTs = cloudTs || Date.now();
-      lastSyncedSerialized = JSON.stringify(collectCloudSnapshot());
-      writeSyncMeta({
-        userId,
-        pendingUpload: false,
-        localUpdatedAt: resolvedTs,
-        lastCloudUpdatedAt: resolvedTs,
-      });
+      const { syncedAt } = await performPerRecordSync(userId);
       set({
         syncStatus: 'synced',
         hasPendingOfflineChanges: false,
-        lastSyncedAt: resolvedTs,
+        lastSyncedAt: syncedAt,
         syncError: null,
       });
-    } else {
-      // Brand-new account: seed cloud row with current local progress
-      await get().pushToCloud();
+    } catch {
+      const online = isOnline();
+      set({
+        syncStatus: online ? 'error' : 'offline',
+        hasPendingOfflineChanges: hasPendingDirty(readDirtyQueue(), userId),
+        syncError: online ? SYNC_ERROR_MSG : pending ? OFFLINE_PENDING_MSG : OFFLINE_READONLY_MSG,
+      });
+    } finally {
+      isApplyingCloud = false;
     }
   },
 
@@ -456,98 +340,64 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
     const user = get().user;
     if (!supabase || !user) return false;
 
-    const prevMeta = readSyncMeta();
-    const lastCloudUpdatedAt =
-      prevMeta && prevMeta.userId === user.id ? prevMeta.lastCloudUpdatedAt : null;
-
     if (!isOnline()) {
-      writeSyncMeta({
-        userId: user.id,
-        pendingUpload: true,
-        localUpdatedAt: Date.now(),
-        lastCloudUpdatedAt,
-      });
       set({
         syncStatus: 'offline',
-        hasPendingOfflineChanges: true,
+        hasPendingOfflineChanges: hasPendingDirty(readDirtyQueue(), user.id),
         syncError: OFFLINE_PENDING_MSG,
       });
       return false;
     }
 
-    const snapshot = collectCloudSnapshot();
-    const serialized = JSON.stringify(snapshot);
     set({ syncStatus: 'syncing', syncError: null });
-
-    let data: { updated_at: string | null } | null = null;
-    let error: unknown = null;
-
+    isApplyingCloud = true;
     try {
-      const res = await supabase
-        .from('user_focus_data')
-        .upsert(
-          {
-            user_id: user.id,
-            data: snapshot,
-          },
-          { onConflict: 'user_id' },
-        )
-        .select('updated_at')
-        .single();
-      data = res.data;
-      error = res.error;
-    } catch (err) {
-      error = err;
-    }
-
-    if (error) {
-      const online = isOnline();
-      writeSyncMeta({
-        userId: user.id,
-        pendingUpload: true,
-        localUpdatedAt: Date.now(),
-        lastCloudUpdatedAt,
+      const pending = hasPendingDirty(readDirtyQueue(), user.id);
+      const { syncedAt } = pending
+        ? await pushDirtyRecordsOnly(user.id)
+        : await performPerRecordSync(user.id, { forceFullMerge: true });
+      set({
+        syncStatus: 'synced',
+        hasPendingOfflineChanges: false,
+        lastSyncedAt: syncedAt,
+        syncError: null,
       });
+      return true;
+    } catch {
+      const online = isOnline();
       set({
         syncStatus: online ? 'error' : 'offline',
         hasPendingOfflineChanges: true,
         syncError: online ? SYNC_ERROR_MSG : OFFLINE_PENDING_MSG,
       });
       return false;
+    } finally {
+      isApplyingCloud = false;
     }
-
-    const cloudTs = data?.updated_at ? new Date(data.updated_at).getTime() : Date.now();
-    lastSyncedSerialized = serialized;
-    writeSyncMeta({
-      userId: user.id,
-      pendingUpload: false,
-      localUpdatedAt: cloudTs,
-      lastCloudUpdatedAt: cloudTs,
-    });
-    set({
-      syncStatus: 'synced',
-      hasPendingOfflineChanges: false,
-      lastSyncedAt: cloudTs,
-      syncError: null,
-    });
-    return true;
   },
 
-  scheduleSync: () => {
+  markDirty: (patch) => {
     if (isApplyingCloud) return;
     const user = get().user;
     if (!supabase || !user) return;
 
-    const currentSerialized = JSON.stringify(collectCloudSnapshot());
-    if (currentSerialized === lastSyncedSerialized) return;
+    const prev = readDirtyQueue();
+    const base =
+      prev && prev.userId === user.id
+        ? prev
+        : { userId: user.id, prefsDirty: false, dirtyNoteIds: [], dirtyRecordKeys: [] };
 
-    const prevMeta = readSyncMeta();
-    writeSyncMeta({
+    const noteSet = new Set(base.dirtyNoteIds);
+    (patch.noteIds ?? []).forEach((id) => noteSet.add(id));
+
+    const recordSet = new Set(base.dirtyRecordKeys);
+    (patch.dateKeys ?? []).forEach((k) => recordSet.add(k));
+
+    writeDirtyQueue({
       userId: user.id,
-      pendingUpload: true,
-      localUpdatedAt: Date.now(),
-      lastCloudUpdatedAt:
-        prevMeta && prevMeta.userId === user.id ? prevMeta.lastCloudUpdatedAt : null,
+      prefsDirty: base.prefsDirty || Boolean(patch.prefs),
+      dirtyNoteIds: Array.from(noteSet),
+      dirtyRecordKeys: Array.from(recordSet),
     });
 
     if (!isOnline()) {
@@ -571,29 +421,51 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
     syncTimer = window.setTimeout(() => {
       syncTimer = null;
       void get().pushToCloud();
-    }, 1200);
+    }, 1000);
   },
 }));
 
 /**
- * Subscribes all 5 persisted stores to debounced cloud sync.
- * Ignores runtime-only changes (250ms Pomodoro ticks, live VU meter) because
- * `scheduleSync()` compares only the serialized persisted snapshot!
+ * Granular subscriptions for cloud sync — tracks ONLY real persisted records
+ * and config updates. ZERO JSON serialization and NEVER subscribes to
+ * `usePomodoroRuntimeStore` (250ms timer ticks never trigger sync work!).
  */
 export function subscribeStoresForCloudSync(): () => void {
-  const notify = () => {
-    useAuthStore.getState().scheduleSync();
-  };
+  const unsubTheme = useThemeStore.subscribe((state, prev) => {
+    if (state.theme !== prev.theme && state.updatedAt !== prev.updatedAt) {
+      useAuthStore.getState().markDirty({ prefs: true });
+    }
+  });
 
-  const unsubs = [
-    useThemeStore.subscribe(notify),
-    useAudioStore.subscribe(notify),
-    usePomodoroStore.subscribe(notify),
-    useNotesStore.subscribe(notify),
-    useHistoryStore.subscribe(notify),
-  ];
+  const unsubPomo = usePomodoroStore.subscribe((state, prev) => {
+    if (state.updatedAt !== prev.updatedAt) {
+      useAuthStore.getState().markDirty({ prefs: true });
+    }
+  });
+
+  const unsubAudio = onAudioPrefsDirty(() => {
+    useAuthStore.getState().markDirty({ prefs: true });
+  });
+
+  const unsubNotes = onNotesDirty((event) => {
+    useAuthStore.getState().markDirty({
+      noteIds: event.noteIds,
+      prefs: event.scratchpad,
+    });
+  });
+
+  const unsubHistory = onHistoryDirty((event) => {
+    useAuthStore.getState().markDirty({
+      dateKeys: event.dateKeys,
+      prefs: event.prefs,
+    });
+  });
 
   return () => {
-    unsubs.forEach((u) => u());
+    unsubTheme();
+    unsubPomo();
+    unsubAudio();
+    unsubNotes();
+    unsubHistory();
   };
 }

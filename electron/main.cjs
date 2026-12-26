@@ -1,9 +1,23 @@
-const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, screen, shell } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  ipcMain,
+  nativeImage,
+  protocol,
+  screen,
+  session,
+  shell,
+} = require('electron');
 
-const PREFERRED_PORT = 41731;
+const APP_SCHEME = 'app';
+const APP_HOST = 'phonghocnho';
+const APP_ORIGIN = `${APP_SCHEME}://${APP_HOST}`;
+const YOUTUBE_REFERER = 'https://phong-hoc-nho-3107.vercel.app/';
+
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -22,11 +36,26 @@ const MIME_TYPES = {
   '.wasm': 'application/wasm',
 };
 
+// Register fixed custom scheme BEFORE app.whenReady() so localStorage,
+// IndexedDB, Web Audio, and fetch stay anchored to `app://phonghocnho`
+// regardless of any open TCP ports on the user's machine.
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
 let mainWindow = null;
 let miniWindow = null;
 let tray = null;
-let staticServer = null;
-let appOrigin = null;
+let appOrigin = APP_ORIGIN;
 let isQuitting = false;
 let minimizeToMiniTimer = true;
 let miniPosition = null;
@@ -45,97 +74,75 @@ let lastTimerState = {
 // Allow offline Web Audio & YouTube audio without extra autoplay blocks
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
-function listenOnPort(server, port) {
-  return new Promise((resolve, reject) => {
-    const onError = (err) => {
-      server.removeListener('listening', onListening);
-      reject(err);
-    };
-    const onListening = () => {
-      server.removeListener('error', onError);
-      const addr = server.address();
-      resolve(typeof addr === 'object' && addr ? addr.port : port);
-    };
-    server.once('error', onError);
-    server.once('listening', onListening);
-    server.listen(port, '127.0.0.1');
-  });
-}
-
-async function createStaticServer(distDir) {
+function registerAppProtocol(distDir) {
   const resolvedRoot = path.resolve(distDir);
   const indexHtmlPath = path.join(resolvedRoot, 'index.html');
 
-  const server = http.createServer((req, res) => {
-    if (!req.url) {
-      res.writeHead(400);
-      res.end('Bad Request');
-      return;
-    }
-
+  protocol.handle(APP_SCHEME, async (request) => {
     let reqPathname = '/';
     try {
-      const parsed = new URL(req.url, 'http://127.0.0.1');
+      const parsed = new URL(request.url);
       reqPathname = decodeURIComponent(parsed.pathname);
     } catch {
-      res.writeHead(400);
-      res.end('Bad Request');
-      return;
+      return new Response('Bad Request', { status: 400 });
     }
 
     const relativeTarget = reqPathname === '/' ? 'index.html' : reqPathname.replace(/^\/+/, '');
     let candidatePath = path.resolve(resolvedRoot, relativeTarget);
 
     // Block path traversal outside dist/
-    if (
-      candidatePath !== resolvedRoot &&
-      !candidatePath.startsWith(resolvedRoot + path.sep)
-    ) {
-      res.writeHead(403);
-      res.end('Forbidden');
-      return;
+    if (candidatePath !== resolvedRoot && !candidatePath.startsWith(resolvedRoot + path.sep)) {
+      return new Response('Forbidden', { status: 403 });
     }
 
-    fs.stat(candidatePath, (err, stats) => {
-      if (err || !stats.isFile()) {
-        // SPA fallback for extensionless routes
-        if (!path.extname(candidatePath)) {
-          candidatePath = indexHtmlPath;
-        } else {
-          res.writeHead(404);
-          res.end('Not Found');
-          return;
-        }
+    try {
+      const stats = await fs.promises.stat(candidatePath);
+      if (!stats.isFile()) {
+        candidatePath = indexHtmlPath;
       }
+    } catch {
+      if (!path.extname(candidatePath)) {
+        candidatePath = indexHtmlPath;
+      } else {
+        return new Response('Not Found', { status: 404 });
+      }
+    }
 
-      fs.readFile(candidatePath, (readErr, data) => {
-        if (readErr) {
-          res.writeHead(404);
-          res.end('Not Found');
-          return;
-        }
-        const ext = path.extname(candidatePath).toLowerCase();
-        res.writeHead(200, {
+    try {
+      const data = await fs.promises.readFile(candidatePath);
+      const ext = path.extname(candidatePath).toLowerCase();
+      return new Response(data, {
+        status: 200,
+        headers: {
           'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
           'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
-        });
-        res.end(data);
+        },
       });
-    });
-  });
-
-  let boundPort;
-  try {
-    boundPort = await listenOnPort(server, PREFERRED_PORT);
-  } catch (err) {
-    if (err && err.code === 'EADDRINUSE') {
-      boundPort = await listenOnPort(server, 0);
-    } else {
-      throw err;
+    } catch {
+      return new Response('Not Found', { status: 404 });
     }
-  }
+  });
+}
 
-  return { server, origin: `http://127.0.0.1:${boundPort}` };
+function configureYoutubeReferer() {
+  session.defaultSession.webRequest.onBeforeSendHeaders(
+    {
+      urls: [
+        'https://www.youtube.com/*',
+        'https://youtube.com/*',
+        'https://www.youtube-nocookie.com/*',
+        'https://youtube-nocookie.com/*',
+      ],
+    },
+    (details, callback) => {
+      const headers = { ...details.requestHeaders };
+      const ref = headers.Referer || headers.referer || '';
+      if (!ref || ref.startsWith(`${APP_SCHEME}:`)) {
+        headers.Referer = YOUTUBE_REFERER;
+      }
+      callback({ requestHeaders: headers });
+    },
+  );
 }
 
 function isSafeExternalUrl(url) {
@@ -388,14 +395,7 @@ function registerIpc() {
 
 async function createWindow() {
   const startUrl = process.env.ELECTRON_START_URL;
-  if (startUrl) {
-    appOrigin = new URL(startUrl).origin;
-  } else {
-    const distDir = path.join(__dirname, '..', 'dist');
-    const started = await createStaticServer(distDir);
-    staticServer = started.server;
-    appOrigin = started.origin;
-  }
+  appOrigin = startUrl ? new URL(startUrl).origin : APP_ORIGIN;
 
   const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
   mainWindow = new BrowserWindow({
@@ -473,7 +473,7 @@ async function createWindow() {
 
   createTray();
   ensureMiniWindow();
-  await mainWindow.loadURL(startUrl || `${appOrigin}/`);
+  await mainWindow.loadURL(startUrl || `${APP_ORIGIN}/`);
 }
 
 const gotSingleLock = app.requestSingleInstanceLock();
@@ -484,13 +484,17 @@ if (!gotSingleLock) {
     restoreMainWindow();
   });
 
-  app.whenReady().then(() => {
-    registerIpc();
-    return createWindow();
-  }).catch((err) => {
-    console.error('Failed to start Phong Hoc Nho desktop app:', err);
-    app.quit();
-  });
+  app.whenReady()
+    .then(() => {
+      registerAppProtocol(path.join(__dirname, '..', 'dist'));
+      configureYoutubeReferer();
+      registerIpc();
+      return createWindow();
+    })
+    .catch((err) => {
+      console.error('Failed to start Phong Hoc Nho desktop app:', err);
+      app.quit();
+    });
 
   app.on('before-quit', () => {
     isQuitting = true;
@@ -501,10 +505,6 @@ if (!gotSingleLock) {
     if (miniWindow && !miniWindow.isDestroyed()) {
       miniWindow.destroy();
       miniWindow = null;
-    }
-    if (staticServer) {
-      staticServer.close();
-      staticServer = null;
     }
   });
 

@@ -113,7 +113,11 @@ export function buildYoutubeEmbedUrl(
   });
 
   if (typeof window !== 'undefined' && window.location?.origin) {
-    params.set('origin', window.location.origin);
+    const origin =
+      window.location.protocol === 'app:'
+        ? 'https://phong-hoc-nho-3107.vercel.app'
+        : window.location.origin;
+    params.set('origin', origin);
   }
 
   const validPlaylist = isEmbeddablePlaylistId(track.playlistId) ? track.playlistId : undefined;

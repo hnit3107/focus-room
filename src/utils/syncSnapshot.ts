@@ -1,15 +1,10 @@
 import { useThemeStore } from '../stores/useThemeStore';
-import {
-  ALL_CHANNEL_IDS,
-  DEFAULT_CHANNELS,
-  DEFAULT_YOUTUBE_TRACKS,
-  useAudioStore,
-} from '../stores/useAudioStore';
+import { DEFAULT_CHANNELS, DEFAULT_YOUTUBE_TRACKS, useAudioStore } from '../stores/useAudioStore';
 import { DEFAULT_DURATIONS, usePomodoroStore } from '../stores/usePomodoroStore';
+import { usePomodoroRuntimeStore } from '../stores/usePomodoroRuntimeStore';
 import { useNotesStore } from '../stores/useNotesStore';
 import { useHistoryStore } from '../stores/useHistoryStore';
 import { ambientAudioEngine } from '../audio/engine';
-import { generateSampleHistory } from './sampleData';
 import type {
   ChimeStyle,
   CustomSoundPreset,
@@ -46,62 +41,19 @@ export interface FocusRoomCloudSnapshot {
   };
   history: {
     realRecords: Record<string, DailyFocusRecord>;
-    sampleRecords: Record<string, DailyFocusRecord>;
-    sampleDismissed: boolean;
     dailyGoalMinutes: number;
     dailyNotes: Record<string, string>;
   };
 }
 
 /**
- * Collects ONLY persisted user progress & preferences (never runtime timer ticks or VU meter state).
- */
-export function collectCloudSnapshot(): FocusRoomCloudSnapshot {
-  const themeState = useThemeStore.getState();
-  const audioState = useAudioStore.getState();
-  const pomoState = usePomodoroStore.getState();
-  const notesState = useNotesStore.getState();
-  const historyState = useHistoryStore.getState();
-
-  return {
-    version: 2,
-    theme: themeState.theme,
-    audio: {
-      channels: audioState.channels,
-      masterVolume: audioState.masterVolume,
-      customPresets: audioState.customPresets,
-      rainVisualEnabled: audioState.rainVisualEnabled,
-      youtubeTracks: audioState.youtubeTracks,
-    },
-    pomodoro: {
-      durations: pomoState.durations,
-      autoAdvance: pomoState.autoAdvance,
-      chimeStyle: pomoState.chimeStyle,
-      pinnedNoteId: pomoState.pinnedNoteId,
-      completedFocusCount: pomoState.completedFocusCount,
-      cyclesBeforeLongBreak: pomoState.cyclesBeforeLongBreak,
-    },
-    notes: {
-      items: notesState.notes,
-      scratchpad: notesState.scratchpad,
-    },
-    history: {
-      realRecords: historyState.realRecords,
-      sampleRecords: historyState.sampleRecords,
-      sampleDismissed: historyState.sampleDismissed,
-      dailyGoalMinutes: historyState.dailyGoalMinutes,
-      dailyNotes: historyState.dailyNotes,
-    },
-  };
-}
-
-/**
- * Safely hydrates all 5 client stores from a cloud JSON snapshot.
- * Keeps runtime flags safe (`isEngineActive: false`, timer `idle`).
+ * Applies legacy `user_focus_data` JSON snapshot (used only for one-time migration
+ * into the new normalized per-record Supabase tables). Demo data is never migrated.
  */
 export function applyCloudSnapshot(raw: unknown): boolean {
   if (!raw || typeof raw !== 'object') return false;
   const data = raw as Partial<FocusRoomCloudSnapshot>;
+  const now = Date.now();
 
   const hasKnownSection = Boolean(
     data.theme || data.audio || data.pomodoro || data.notes || data.history,
@@ -109,13 +61,13 @@ export function applyCloudSnapshot(raw: unknown): boolean {
   if (!hasKnownSection) return false;
 
   if (data.theme === 'dark' || data.theme === 'light') {
-    useThemeStore.setState({ theme: data.theme });
+    useThemeStore.setState({ theme: data.theme, updatedAt: now });
   }
 
   if (data.audio) {
     const mergedChannels: Record<SoundChannelId, SoundChannelState> = { ...DEFAULT_CHANNELS };
     if (data.audio.channels) {
-      ALL_CHANNEL_IDS.forEach((id) => {
+      (Object.keys(DEFAULT_CHANNELS) as SoundChannelId[]).forEach((id) => {
         const ch = data.audio!.channels?.[id];
         if (ch && typeof ch.volume === 'number') {
           mergedChannels[id] = {
@@ -172,43 +124,51 @@ export function applyCloudSnapshot(raw: unknown): boolean {
         data.pomodoro.cyclesBeforeLongBreak >= 1
           ? Math.min(8, Math.round(data.pomodoro.cyclesBeforeLongBreak))
           : 4,
-      mode: 'focus',
-      status: 'idle',
-      remainingMs: durations.focus * 60_000,
-      endTime: null,
-      accumulatedFocusMs: 0,
-      runStartedAt: null,
-      lastNotice: null,
-      zenOpen: false,
+      updatedAt: now,
     });
   }
 
   if (data.notes) {
+    const items = Array.isArray(data.notes.items)
+      ? data.notes.items.map((n, idx) => ({
+          ...n,
+          orderIndex: typeof n.orderIndex === 'number' ? n.orderIndex : idx,
+        }))
+      : [];
     useNotesStore.setState({
-      notes: Array.isArray(data.notes.items) ? data.notes.items : [],
+      notes: items,
       scratchpad: typeof data.notes.scratchpad === 'string' ? data.notes.scratchpad : '',
+      scratchpadUpdatedAt: now,
     });
   }
 
   if (data.history) {
+    const realRecords =
+      data.history.realRecords && typeof data.history.realRecords === 'object'
+        ? data.history.realRecords
+        : {};
+    const recordUpdatedAt: Record<string, number> = {};
+    Object.keys(realRecords).forEach((k) => {
+      recordUpdatedAt[k] = now;
+    });
+    const dailyNotes =
+      data.history.dailyNotes && typeof data.history.dailyNotes === 'object'
+        ? data.history.dailyNotes
+        : {};
+    Object.keys(dailyNotes).forEach((k) => {
+      recordUpdatedAt[k] = now;
+    });
+
     useHistoryStore.setState({
-      realRecords:
-        data.history.realRecords && typeof data.history.realRecords === 'object'
-          ? data.history.realRecords
-          : {},
-      sampleRecords:
-        data.history.sampleRecords && typeof data.history.sampleRecords === 'object'
-          ? data.history.sampleRecords
-          : {},
-      sampleDismissed: Boolean(data.history.sampleDismissed),
+      realRecords,
+      recordUpdatedAt,
       dailyGoalMinutes:
         typeof data.history.dailyGoalMinutes === 'number' && data.history.dailyGoalMinutes >= 15
           ? data.history.dailyGoalMinutes
           : 120,
-      dailyNotes:
-        data.history.dailyNotes && typeof data.history.dailyNotes === 'object'
-          ? data.history.dailyNotes
-          : {},
+      dailyNotes,
+      prefsUpdatedAt: now,
+      demoMode: Object.keys(realRecords).length === 0,
     });
   }
 
@@ -246,6 +206,13 @@ export function resetLocalStoresForSignOut(): void {
     autoAdvance: false,
     chimeStyle: 'bowl',
     completedFocusCount: 0,
+    cyclesBeforeLongBreak: 4,
+    updatedAt: 0,
+  });
+
+  ambientAudioEngine.cancelScheduledCompletionChime();
+  ambientAudioEngine.stopCompletionAlarm();
+  usePomodoroRuntimeStore.setState({
     mode: 'focus',
     status: 'idle',
     remainingMs: DEFAULT_DURATIONS.focus * 60_000,
@@ -254,18 +221,24 @@ export function resetLocalStoresForSignOut(): void {
     runStartedAt: null,
     lastNotice: null,
     zenOpen: false,
+    alarmRinging: false,
+    alarmMessage: null,
   });
 
   useNotesStore.setState({
     notes: [],
+    deletedNotes: {},
     scratchpad: '',
+    scratchpadUpdatedAt: 0,
   });
 
   useHistoryStore.setState({
     realRecords: {},
-    sampleRecords: generateSampleHistory(),
-    sampleDismissed: false,
+    recordUpdatedAt: {},
     dailyGoalMinutes: 120,
     dailyNotes: {},
+    prefsUpdatedAt: 0,
+    demoMode: true,
+    demoDismissed: false,
   });
 }

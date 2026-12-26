@@ -189,7 +189,7 @@ export function SoundMixerPanel() {
             aria-label="Hẹn giờ tắt âm thanh"
             aria-expanded={sleepOpen}
             title="Hẹn giờ tắt âm thanh"
-            className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-xs font-medium transition-colors cursor-pointer ${
+            className={`inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-8 items-center justify-center gap-1 rounded-xl border px-2 text-xs font-medium transition-colors cursor-pointer ${
               sleepEndTime !== null
                 ? 'border-[var(--accent-primary)]/45 bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -243,7 +243,7 @@ export function SoundMixerPanel() {
             aria-label={isMuted ? 'Bật lại âm thanh nền' : 'Tắt âm thanh nền'}
             aria-pressed={isMuted}
             title={isMuted ? 'Bật lại âm thanh nền (M)' : 'Tắt âm thanh nền (M)'}
-            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2 text-xs font-medium transition-colors cursor-pointer ${
+            className={`inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-8 shrink-0 items-center justify-center gap-1 rounded-xl border px-2 text-xs font-medium transition-colors cursor-pointer ${
               isMuted
                 ? 'border-[var(--accent-danger)]/45 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -259,7 +259,7 @@ export function SoundMixerPanel() {
             aria-label={youtubeMuted ? 'Bật tiếng nhạc YouTube' : 'Tắt tiếng nhạc YouTube'}
             aria-pressed={youtubeMuted}
             title={youtubeMuted ? 'Bật tiếng nhạc YouTube' : 'Tắt tiếng nhạc YouTube'}
-            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-xl border px-2 text-xs font-medium transition-colors cursor-pointer ${
+            className={`inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-8 shrink-0 items-center justify-center gap-1 rounded-xl border px-2 text-xs font-medium transition-colors cursor-pointer ${
               youtubeMuted
                 ? 'border-[var(--accent-danger)]/45 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
                 : playingYoutubeId
@@ -285,7 +285,7 @@ export function SoundMixerPanel() {
           role="tab"
           aria-selected={panelTab === 'ambient'}
           onClick={() => setPanelTab('ambient')}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+          className={`inline-flex min-h-[44px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
             panelTab === 'ambient'
               ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -302,7 +302,7 @@ export function SoundMixerPanel() {
           role="tab"
           aria-selected={panelTab === 'youtube'}
           onClick={() => setPanelTab('youtube')}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+          className={`inline-flex min-h-[44px] sm:min-h-0 items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
             panelTab === 'youtube'
               ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -333,7 +333,7 @@ export function SoundMixerPanel() {
               type="button"
               onClick={() => applyPreset(preset.id)}
               title={preset.description}
-              className={`flex-auto sm:flex-none rounded-xl border px-2.5 py-2 text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
+              className={`min-h-[44px] sm:min-h-0 flex-auto sm:flex-none rounded-xl border px-2.5 py-2 text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
                 active
                   ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-primary-contrast)] shadow-sm'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'

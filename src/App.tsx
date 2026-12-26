@@ -1,8 +1,10 @@
 import { useEffect } from 'react';
 import { useThemeStore } from './stores/useThemeStore';
 import { MODE_LABELS, usePomodoroStore } from './stores/usePomodoroStore';
+import { usePomodoroRuntimeStore } from './stores/usePomodoroRuntimeStore';
 import { useAudioStore } from './stores/useAudioStore';
 import { formatTimer } from './utils/format';
+import { TimerWorkerClient } from './utils/timerWorker';
 import { subscribeStoresForCloudSync, useAuthStore } from './stores/useAuthStore';
 import { Header } from './components/Header';
 import { Footer } from './components/Footer';
@@ -12,6 +14,7 @@ import { ZenModeOverlay } from './components/Pomodoro/ZenModeOverlay';
 import { SoundMixerPanel } from './components/SoundMixer/SoundMixerPanel';
 import { StickyNotesBoard } from './components/StickyNotes/StickyNotesBoard';
 import { FocusStatsPanel } from './components/FocusChart/FocusStatsPanel';
+import { StudyRoomPanel } from './components/StudyRoom/StudyRoomPanel';
 import { RainOverlay } from './components/Atmosphere/RainOverlay';
 import { BlobCursor } from './components/Effects/BlobCursor';
 
@@ -34,48 +37,93 @@ export function App() {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
+  // Recover active session after F5 / reload and drive accurate ticks via Web Worker
+  useEffect(() => {
+    usePomodoroRuntimeStore.getState().recoverFromReload();
+
+    const worker = new TimerWorkerClient((msg) => {
+      const rt = usePomodoroRuntimeStore.getState();
+      if (rt.status !== 'running') return;
+      if (msg.type === 'DONE') {
+        rt.syncTick();
+      } else {
+        usePomodoroRuntimeStore.setState({ remainingMs: msg.remainingMs });
+      }
+    });
+
+    const syncWorker = () => {
+      const rt = usePomodoroRuntimeStore.getState();
+      if (rt.status === 'running' && rt.endTime) {
+        worker.start(rt.endTime);
+      } else {
+        worker.stop();
+      }
+    };
+
+    syncWorker();
+    const unsub = usePomodoroRuntimeStore.subscribe((curr, prev) => {
+      if (curr.status !== prev.status || curr.endTime !== prev.endTime) {
+        syncWorker();
+      }
+    });
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        usePomodoroRuntimeStore.getState().syncTick();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      unsub();
+      worker.destroy();
+    };
+  }, []);
+
   // Bridge timer & alarm state with native Electron floating mini-timer & System Tray
   useEffect(() => {
     const desktop = window.desktopApp;
     if (!desktop?.isDesktop) return;
 
     const pushState = () => {
-      const pomo = usePomodoroStore.getState();
+      const config = usePomodoroStore.getState();
+      const rt = usePomodoroRuntimeStore.getState();
       const currentTheme = useThemeStore.getState().theme;
-      const totalMs = Math.max(1, pomo.durations[pomo.mode]) * 60_000;
-      const progress = Math.max(0, Math.min(1, 1 - pomo.remainingMs / totalMs));
+      const totalMs = Math.max(1, config.durations[rt.mode]) * 60_000;
+      const progress = Math.max(0, Math.min(1, 1 - rt.remainingMs / totalMs));
       desktop.syncTimerState?.({
-        timeText: formatTimer(pomo.remainingMs),
-        mode: pomo.mode,
-        modeLabel: MODE_LABELS[pomo.mode],
-        status: pomo.status,
+        timeText: formatTimer(rt.remainingMs),
+        mode: rt.mode,
+        modeLabel: MODE_LABELS[rt.mode],
+        status: rt.status,
         progress,
-        alarmRinging: pomo.alarmRinging,
-        alarmMessage: pomo.alarmMessage,
+        alarmRinging: rt.alarmRinging,
+        alarmMessage: rt.alarmMessage,
         theme: currentTheme,
       });
     };
 
     const unsubCmd = desktop.onMiniCommand?.((cmd) => {
-      const pomo = usePomodoroStore.getState();
+      const rt = usePomodoroRuntimeStore.getState();
       if (cmd === 'stopAlarm') {
-        pomo.stopAlarm();
+        rt.stopAlarm();
       } else if (cmd === 'togglePlay') {
-        if (pomo.alarmRinging) pomo.stopAlarm();
-        else if (pomo.status === 'running') pomo.pause();
-        else pomo.start();
+        if (rt.alarmRinging) rt.stopAlarm();
+        else if (rt.status === 'running') rt.pause();
+        else rt.start();
       } else if (cmd === 'reset') {
-        pomo.reset();
+        rt.reset();
       }
     });
 
-    const unsubPomo = usePomodoroStore.subscribe(pushState);
+    const unsubRt = usePomodoroRuntimeStore.subscribe(pushState);
     const unsubTheme = useThemeStore.subscribe(pushState);
     pushState();
 
     return () => {
       unsubCmd?.();
-      unsubPomo();
+      unsubRt();
       unsubTheme();
     };
   }, []);
@@ -84,7 +132,7 @@ export function App() {
     window.desktopApp?.setMinimizeToMiniTimer?.(miniTimerOnMinimize);
   }, [miniTimerOnMinimize]);
 
-  // Initialize Supabase Auth session + debounced cloud sync subscriptions
+  // Initialize Supabase Auth session + granular per-record cloud sync subscriptions
   useEffect(() => {
     const cleanupAuth = useAuthStore.getState().initAuth();
     const cleanupSync = subscribeStoresForCloudSync();
@@ -102,16 +150,17 @@ export function App() {
       const authState = useAuthStore.getState();
 
       if (e.key === 'Escape') {
-        if (usePomodoroStore.getState().alarmRinging) {
-          usePomodoroStore.getState().stopAlarm();
+        const rt = usePomodoroRuntimeStore.getState();
+        if (rt.alarmRinging) {
+          rt.stopAlarm();
           return;
         }
         if (authState.modalOpen) {
           authState.setModalOpen(false);
           return;
         }
-        if (usePomodoroStore.getState().zenOpen) {
-          usePomodoroStore.getState().setZenOpen(false);
+        if (rt.zenOpen) {
+          rt.setZenOpen(false);
         }
         return;
       }
@@ -120,19 +169,19 @@ export function App() {
 
       if (e.code === 'Space') {
         e.preventDefault();
-        const pomo = usePomodoroStore.getState();
-        if (pomo.status === 'running') pomo.pause();
-        else pomo.start();
+        const rt = usePomodoroRuntimeStore.getState();
+        if (rt.status === 'running') rt.pause();
+        else rt.start();
         return;
       }
 
       const lower = e.key.toLowerCase();
       if (lower === 'r') {
-        usePomodoroStore.getState().reset();
+        usePomodoroRuntimeStore.getState().reset();
       } else if (lower === 'm') {
         useAudioStore.getState().toggleMute();
       } else if (lower === 'f') {
-        usePomodoroStore.getState().toggleZen();
+        usePomodoroRuntimeStore.getState().toggleZen();
       }
     };
 
@@ -154,6 +203,10 @@ export function App() {
             </div>
 
             <div className="order-4 lg:order-none">
+              <StudyRoomPanel />
+            </div>
+
+            <div className="order-5 lg:order-none">
               <FocusStatsPanel />
             </div>
           </div>

@@ -1,6 +1,7 @@
 import { useThemeStore } from '../stores/useThemeStore';
 import { DEFAULT_CHANNELS, DEFAULT_YOUTUBE_TRACKS, useAudioStore } from '../stores/useAudioStore';
 import { DEFAULT_DURATIONS, usePomodoroStore } from '../stores/usePomodoroStore';
+import { usePomodoroRuntimeStore } from '../stores/usePomodoroRuntimeStore';
 import { useNotesStore } from '../stores/useNotesStore';
 import { useHistoryStore } from '../stores/useHistoryStore';
 import { getLocalDateKey } from './date';
@@ -18,7 +19,7 @@ import type {
 
 interface FocusRoomBackup {
   app: 'focus-room';
-  version: 2;
+  version: 3;
   exportedAt: string;
   theme?: ThemeMode;
   audio?: {
@@ -42,8 +43,6 @@ interface FocusRoomBackup {
   };
   history?: {
     realRecords?: Record<string, DailyFocusRecord>;
-    sampleRecords?: Record<string, DailyFocusRecord>;
-    sampleDismissed?: boolean;
     dailyGoalMinutes?: number;
     dailyNotes?: Record<string, string>;
   };
@@ -58,7 +57,7 @@ export function exportBackupJson(): string {
 
   const backup: FocusRoomBackup = {
     app: 'focus-room',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     theme: themeState.theme,
     audio: {
@@ -81,9 +80,8 @@ export function exportBackupJson(): string {
       scratchpad: notesState.scratchpad,
     },
     history: {
+      // Never export demo records as real progress
       realRecords: historyState.realRecords,
-      sampleRecords: historyState.sampleRecords,
-      sampleDismissed: historyState.sampleDismissed,
       dailyGoalMinutes: historyState.dailyGoalMinutes,
       dailyNotes: historyState.dailyNotes,
     },
@@ -122,6 +120,7 @@ export function importBackupJson(rawText: string): { ok: true } | { ok: false; e
     return { ok: false, error: 'File này không phải bản sao lưu của Phòng Học Nhỏ.' };
   }
 
+  const now = Date.now();
   try {
     if (data.theme === 'dark' || data.theme === 'light') {
       useThemeStore.getState().setTheme(data.theme);
@@ -176,33 +175,49 @@ export function importBackupJson(rawText: string): { ok: true } | { ok: false; e
           data.pomodoro.cyclesBeforeLongBreak >= 1
             ? Math.min(8, Math.round(data.pomodoro.cyclesBeforeLongBreak))
             : 4,
-        status: 'idle',
-        remainingMs: durations.focus * 60_000,
-        endTime: null,
-        mode: 'focus',
+        updatedAt: now,
       });
+      usePomodoroRuntimeStore.getState().reset();
     }
 
     if (data.notes) {
       useNotesStore.setState({
-        notes: Array.isArray(data.notes.items) ? data.notes.items : [],
+        notes: Array.isArray(data.notes.items)
+          ? data.notes.items.map((n, idx) => ({
+              ...n,
+              orderIndex: typeof n.orderIndex === 'number' ? n.orderIndex : idx,
+              updatedAt: typeof n.updatedAt === 'number' ? n.updatedAt : now,
+            }))
+          : [],
         scratchpad: typeof data.notes.scratchpad === 'string' ? data.notes.scratchpad : '',
+        scratchpadUpdatedAt: now,
       });
     }
 
     if (data.history) {
+      const realRecords = data.history.realRecords ?? {};
+      const recordUpdatedAt: Record<string, number> = {};
+      Object.keys(realRecords).forEach((k) => {
+        recordUpdatedAt[k] = now;
+      });
+      const dailyNotes =
+        data.history.dailyNotes && typeof data.history.dailyNotes === 'object'
+          ? data.history.dailyNotes
+          : {};
+      Object.keys(dailyNotes).forEach((k) => {
+        recordUpdatedAt[k] = now;
+      });
+
       useHistoryStore.setState({
-        realRecords: data.history.realRecords ?? {},
-        sampleRecords: data.history.sampleRecords ?? {},
-        sampleDismissed: Boolean(data.history.sampleDismissed),
+        realRecords,
+        recordUpdatedAt,
         dailyGoalMinutes:
           typeof data.history.dailyGoalMinutes === 'number' && data.history.dailyGoalMinutes >= 15
             ? data.history.dailyGoalMinutes
             : 120,
-        dailyNotes:
-          data.history.dailyNotes && typeof data.history.dailyNotes === 'object'
-            ? data.history.dailyNotes
-            : {},
+        dailyNotes,
+        prefsUpdatedAt: now,
+        demoMode: Object.keys(realRecords).length === 0,
       });
     }
 

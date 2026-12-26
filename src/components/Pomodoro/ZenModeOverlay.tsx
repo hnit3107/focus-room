@@ -1,22 +1,24 @@
 import { BellOff, BellRing, Minimize2, Pause, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import { MODE_LABELS, usePomodoroStore } from '../../stores/usePomodoroStore';
+import { usePomodoroRuntimeStore } from '../../stores/usePomodoroRuntimeStore';
 import { useAudioStore } from '../../stores/useAudioStore';
 import { formatTimer } from '../../utils/format';
 import { PinnedNoteBanner } from './PinnedNoteBanner';
 
 export function ZenModeOverlay() {
-  const zenOpen = usePomodoroStore((s) => s.zenOpen);
-  const setZenOpen = usePomodoroStore((s) => s.setZenOpen);
-  const mode = usePomodoroStore((s) => s.mode);
-  const status = usePomodoroStore((s) => s.status);
   const durations = usePomodoroStore((s) => s.durations);
-  const remainingMs = usePomodoroStore((s) => s.remainingMs);
-  const alarmRinging = usePomodoroStore((s) => s.alarmRinging);
-  const alarmMessage = usePomodoroStore((s) => s.alarmMessage);
-  const stopAlarm = usePomodoroStore((s) => s.stopAlarm);
-  const start = usePomodoroStore((s) => s.start);
-  const pause = usePomodoroStore((s) => s.pause);
-  const reset = usePomodoroStore((s) => s.reset);
+
+  const zenOpen = usePomodoroRuntimeStore((s) => s.zenOpen);
+  const setZenOpen = usePomodoroRuntimeStore((s) => s.setZenOpen);
+  const mode = usePomodoroRuntimeStore((s) => s.mode);
+  const status = usePomodoroRuntimeStore((s) => s.status);
+  const remainingMs = usePomodoroRuntimeStore((s) => s.remainingMs);
+  const alarmRinging = usePomodoroRuntimeStore((s) => s.alarmRinging);
+  const alarmMessage = usePomodoroRuntimeStore((s) => s.alarmMessage);
+  const stopAlarm = usePomodoroRuntimeStore((s) => s.stopAlarm);
+  const start = usePomodoroRuntimeStore((s) => s.start);
+  const pause = usePomodoroRuntimeStore((s) => s.pause);
+  const reset = usePomodoroRuntimeStore((s) => s.reset);
 
   const isMuted = useAudioStore((s) => s.isMuted);
   const toggleMute = useAudioStore((s) => s.toggleMute);
