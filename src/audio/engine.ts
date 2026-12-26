@@ -31,6 +31,14 @@ declare global {
 }
 
 const MASTER_CEILING = 0.85;
+const ALL_CHANNEL_IDS: readonly SoundChannelId[] = [
+  'rain',
+  'cafe',
+  'keyboard',
+  'fireplace',
+  'night',
+  'fan',
+];
 
 /**
  * Singleton offline Web Audio API engine (6 procedural synths + 3 completion chimes).
@@ -42,7 +50,7 @@ class AmbientAudioEngine {
   private compressor: DynamicsCompressorNode | null = null;
   private analyser: AnalyserNode | null = null;
   private analyserData: Float32Array<ArrayBuffer> | null = null;
-  private bundles: Record<SoundChannelId, ChannelBundle> | null = null;
+  private bundles: Partial<Record<SoundChannelId, ChannelBundle>> = {};
   private lastPayload: AudioSyncPayload | null = null;
   private alarmTimer: number | null = null;
   private alarmBus: GainNode | null = null;
@@ -82,29 +90,6 @@ class AmbientAudioEngine {
       this.masterGain.connect(this.compressor);
       this.compressor.connect(this.analyser);
       this.analyser.connect(this.ctx.destination);
-
-      const createGain = () => {
-        const g = this.ctx!.createGain();
-        g.gain.value = 0;
-        g.connect(this.masterGain!);
-        return g;
-      };
-
-      const rainGain = createGain();
-      const cafeGain = createGain();
-      const keyboardGain = createGain();
-      const fireplaceGain = createGain();
-      const nightGain = createGain();
-      const fanGain = createGain();
-
-      this.bundles = {
-        rain: { gain: rainGain, synth: new RainSynth(this.ctx, rainGain) },
-        cafe: { gain: cafeGain, synth: new CafeSynth(this.ctx, cafeGain) },
-        keyboard: { gain: keyboardGain, synth: new KeyboardSynth(this.ctx, keyboardGain) },
-        fireplace: { gain: fireplaceGain, synth: new FireplaceSynth(this.ctx, fireplaceGain) },
-        night: { gain: nightGain, synth: new NightSynth(this.ctx, nightGain) },
-        fan: { gain: fanGain, synth: new FanSynth(this.ctx, fanGain) },
-      };
     }
 
     if (this.ctx.state === 'suspended') {
@@ -123,8 +108,44 @@ class AmbientAudioEngine {
     return this.ctx;
   }
 
+  private getOrCreateBundle(id: SoundChannelId): ChannelBundle | null {
+    const existing = this.bundles[id];
+    if (existing) return existing;
+    if (!this.ctx || !this.masterGain) return null;
+
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0;
+    gain.connect(this.masterGain);
+
+    let synth: ChannelBundle['synth'];
+    switch (id) {
+      case 'rain':
+        synth = new RainSynth(this.ctx, gain);
+        break;
+      case 'cafe':
+        synth = new CafeSynth(this.ctx, gain);
+        break;
+      case 'keyboard':
+        synth = new KeyboardSynth(this.ctx, gain);
+        break;
+      case 'fireplace':
+        synth = new FireplaceSynth(this.ctx, gain);
+        break;
+      case 'night':
+        synth = new NightSynth(this.ctx, gain);
+        break;
+      case 'fan':
+        synth = new FanSynth(this.ctx, gain);
+        break;
+    }
+
+    const bundle: ChannelBundle = { gain, synth };
+    this.bundles[id] = bundle;
+    return bundle;
+  }
+
   private applyPayload(payload: AudioSyncPayload): void {
-    if (!this.ctx || !this.masterGain || !this.bundles) return;
+    if (!this.ctx || !this.masterGain) return;
 
     const now = this.ctx.currentTime;
     const effectiveMaster =
@@ -135,24 +156,28 @@ class AmbientAudioEngine {
     this.masterGain.gain.cancelScheduledValues(now);
     this.masterGain.gain.setTargetAtTime(effectiveMaster, now, 0.04);
 
-    (Object.keys(this.bundles) as SoundChannelId[]).forEach((id) => {
-      const bundle = this.bundles![id];
+    for (const id of ALL_CHANNEL_IDS) {
       const ch = payload.channels[id];
       const enabled = ch?.enabled ?? false;
       const vol = ch?.volume ?? 0;
       const shouldPlay =
         payload.engineActive && !payload.isMuted && enabled && vol > 0 && payload.masterVolume > 0;
 
-      const curvedGain = shouldPlay ? Math.pow(Math.max(0, Math.min(1, vol)), 1.2) : 0;
-      bundle.gain.gain.cancelScheduledValues(now);
-      bundle.gain.gain.setTargetAtTime(curvedGain, now, 0.04);
-
       if (shouldPlay) {
+        const bundle = this.getOrCreateBundle(id);
+        if (!bundle) continue;
+        const curvedGain = Math.pow(Math.max(0, Math.min(1, vol)), 1.2);
+        bundle.gain.gain.cancelScheduledValues(now);
+        bundle.gain.gain.setTargetAtTime(curvedGain, now, 0.04);
         bundle.synth.start();
       } else {
+        const bundle = this.bundles[id];
+        if (!bundle) continue;
+        bundle.gain.gain.cancelScheduledValues(now);
+        bundle.gain.gain.setTargetAtTime(0, now, 0.04);
         bundle.synth.stop();
       }
-    });
+    }
   }
 
   public unlock(): void {
@@ -166,7 +191,7 @@ class AmbientAudioEngine {
     }
 
     const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain || !this.bundles) return;
+    if (!ctx || !this.masterGain) return;
 
     this.applyPayload(payload);
   }

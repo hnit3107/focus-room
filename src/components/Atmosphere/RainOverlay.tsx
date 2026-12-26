@@ -52,14 +52,13 @@ export function RainOverlay() {
     let height = window.innerHeight;
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       width = window.innerWidth;
       height = window.innerHeight;
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
+      canvas.width = width;
+      canvas.height = height;
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
     };
     resize();
     window.addEventListener('resize', resize);
@@ -77,6 +76,11 @@ export function RainOverlay() {
     const strokeRgb = theme === 'dark' ? '235, 224, 205' : '90, 108, 122';
 
     const draw = () => {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
+
       ctx.clearRect(0, 0, width, height);
       ctx.lineWidth = 1;
       ctx.lineCap = 'round';
@@ -101,10 +105,27 @@ export function RainOverlay() {
       rafId = window.requestAnimationFrame(draw);
     };
 
-    rafId = window.requestAnimationFrame(draw);
+    const handleVisibility = () => {
+      if (document.hidden) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (!rafId) {
+        rafId = window.requestAnimationFrame(draw);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    if (!document.hidden) {
+      rafId = window.requestAnimationFrame(draw);
+    }
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+      }
+      document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('resize', resize);
     };
   }, [shouldRender, rainVolume, masterVolume, theme]);

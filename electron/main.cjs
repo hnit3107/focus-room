@@ -73,6 +73,9 @@ let lastTimerState = {
 
 // Allow offline Web Audio & YouTube audio without extra autoplay blocks
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+// Keep Chromium V8 heap and disk cache lean for desktop study usage
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
+app.commandLine.appendSwitch('disk-cache-size', String(20 * 1024 * 1024));
 
 function registerAppProtocol(distDir) {
   const resolvedRoot = path.resolve(distDir);
@@ -166,11 +169,24 @@ function getAppIconPath() {
   return undefined;
 }
 
+function destroyMiniWindow() {
+  if (!miniWindow) return;
+  const win = miniWindow;
+  miniWindow = null;
+  if (!win.isDestroyed()) {
+    try {
+      const [x, y] = win.getPosition();
+      miniPosition = { x, y };
+    } catch {
+      // Ignore position read errors during teardown
+    }
+    win.destroy();
+  }
+}
+
 function restoreMainWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (miniWindow && !miniWindow.isDestroyed()) {
-    miniWindow.hide();
-  }
+  destroyMiniWindow();
   if (mainWindow.isMinimized()) {
     mainWindow.restore();
   }
@@ -227,15 +243,19 @@ function ensureMiniWindow() {
   });
 
   miniWindow.webContents.on('did-finish-load', () => {
-    if (miniWindow && !miniWindow.isDestroyed()) {
+    if (miniWindow && !miniWindow.isDestroyed() && !miniWindow.webContents.isDestroyed()) {
       miniWindow.webContents.send('mini-timer:state', lastTimerState);
     }
   });
 
-  miniWindow.on('close', (event) => {
-    if (!isQuitting) {
-      event.preventDefault();
-      miniWindow?.hide();
+  miniWindow.on('close', () => {
+    if (miniWindow && !miniWindow.isDestroyed()) {
+      try {
+        const [x, y] = miniWindow.getPosition();
+        miniPosition = { x, y };
+      } catch {
+        // Ignore
+      }
     }
   });
 
@@ -250,7 +270,9 @@ function ensureMiniWindow() {
 function showMiniWindow() {
   const win = ensureMiniWindow();
   win.setAlwaysOnTop(true, 'screen-saver');
-  win.webContents.send('mini-timer:state', lastTimerState);
+  if (!win.webContents.isDestroyed() && !win.webContents.isLoading()) {
+    win.webContents.send('mini-timer:state', lastTimerState);
+  }
   win.showInactive();
 }
 
@@ -282,7 +304,7 @@ function updateTrayUI() {
           : 'Hiện đồng hồ nổi',
       click: () => {
         if (miniWindow && !miniWindow.isDestroyed() && miniWindow.isVisible()) {
-          miniWindow.hide();
+          destroyMiniWindow();
         } else {
           showMiniWindow();
         }
@@ -343,7 +365,12 @@ function registerIpc() {
     if (!state || typeof state !== 'object') return;
     lastTimerState = state;
 
-    if (miniWindow && !miniWindow.isDestroyed()) {
+    if (
+      miniWindow &&
+      !miniWindow.isDestroyed() &&
+      !miniWindow.webContents.isDestroyed() &&
+      !miniWindow.webContents.isLoading()
+    ) {
       miniWindow.webContents.send('mini-timer:state', lastTimerState);
     }
 
@@ -383,9 +410,7 @@ function registerIpc() {
     if (action === 'openMain') {
       restoreMainWindow();
     } else if (action === 'hideMini') {
-      if (miniWindow && !miniWindow.isDestroyed()) {
-        miniWindow.hide();
-      }
+      destroyMiniWindow();
     } else if (action === 'stopAlarm' || action === 'togglePlay' || action === 'reset') {
       sendTimerCommand(action);
     }
@@ -431,9 +456,7 @@ async function createWindow() {
   });
 
   mainWindow.on('restore', () => {
-    if (miniWindow && !miniWindow.isDestroyed()) {
-      miniWindow.hide();
-    }
+    destroyMiniWindow();
     updateTrayUI();
   });
 
@@ -445,10 +468,7 @@ async function createWindow() {
 
   mainWindow.on('close', () => {
     isQuitting = true;
-    if (miniWindow && !miniWindow.isDestroyed()) {
-      miniWindow.destroy();
-      miniWindow = null;
-    }
+    destroyMiniWindow();
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -472,7 +492,6 @@ async function createWindow() {
   });
 
   createTray();
-  ensureMiniWindow();
   await mainWindow.loadURL(startUrl || `${APP_ORIGIN}/`);
 }
 
@@ -502,10 +521,7 @@ if (!gotSingleLock) {
       tray.destroy();
       tray = null;
     }
-    if (miniWindow && !miniWindow.isDestroyed()) {
-      miniWindow.destroy();
-      miniWindow = null;
-    }
+    destroyMiniWindow();
   });
 
   app.on('window-all-closed', () => {

@@ -17,10 +17,15 @@ export interface BlobCursorProps {
 const INTERACTIVE_SELECTOR =
   'button, a, input[type="range"], input[type="checkbox"], select, [role="button"], [role="tab"], [role="switch"]';
 
+const BOX_SIZE = 180;
+const BOX_HALF = BOX_SIZE / 2;
+const MAX_TRAIL_DIST = 52;
+const SETTLE_EPSILON = 0.15;
+
 /**
- * React Bits-inspired BlobCursor using SVG gooey filter (feGaussianBlur + feColorMatrix)
- * and a zero-re-render requestAnimationFrame spring-lerp trail.
- * Color-synchronized with the active Cozy Analog theme (dark amber #D98A4E / light terracotta #B85D3B).
+ * React Bits-inspired BlobCursor using a compact 180x180 SVG gooey filter box
+ * (instead of a full-viewport blur layer) and an idle-stopping requestAnimationFrame
+ * trail loop to keep GPU/RAM usage minimal while preserving identical visual feel.
  */
 export function BlobCursor({
   blobType = 'circle',
@@ -39,6 +44,7 @@ export function BlobCursor({
 
   const [canShow, setCanShow] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const blobRefs = useRef<Array<HTMLDivElement | null>>([]);
   const pointerPos = useRef({
     x: -200,
@@ -95,6 +101,101 @@ export function BlobCursor({
   useEffect(() => {
     if (!isActive) return;
 
+    let rafId = 0;
+    let lastTime = performance.now();
+    // Snappy leading blob for precision without the native arrow, silky liquid tail
+    const speeds = [38, 16, 9];
+
+    const renderFrame = () => {
+      const lead = blobPositions.current[0];
+      const boxX = lead.x;
+      const boxY = lead.y;
+
+      if (boxRef.current) {
+        boxRef.current.style.transform = `translate3d(${(boxX - BOX_HALF).toFixed(1)}px, ${(boxY - BOX_HALF).toFixed(1)}px, 0)`;
+      }
+
+      const { hoveringInteractive, pressing } = pointerPos.current;
+
+      for (let i = 0; i < trailCount; i += 1) {
+        const el = blobRefs.current[i];
+        if (!el) continue;
+        const pos = blobPositions.current[i];
+        let scale = 1;
+        if (i === 0 && pressing) {
+          scale = 0.88;
+        } else if (hoveringInteractive) {
+          scale = i === 0 ? 1.18 : 1.08;
+        }
+        const relX = BOX_HALF + (pos.x - boxX);
+        const relY = BOX_HALF + (pos.y - boxY);
+        el.style.transform = `translate3d(${relX.toFixed(1)}px, ${relY.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale})`;
+      }
+    };
+
+    const stopLoop = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const animate = (now: number) => {
+      if (document.hidden || !pointerPos.current.active) {
+        rafId = 0;
+        return;
+      }
+
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const { x: tx, y: ty } = pointerPos.current;
+      let maxDelta = 0;
+
+      for (let i = 0; i < trailCount; i += 1) {
+        const pos = blobPositions.current[i];
+        const speed = speeds[i] ?? Math.max(4, 18 - i * 4.5);
+        const factor = 1 - Math.exp(-speed * dt);
+        pos.x += (tx - pos.x) * factor;
+        pos.y += (ty - pos.y) * factor;
+
+        // Keep trailing blobs strictly inside the compact 180x180 filter box
+        if (i > 0) {
+          const lead = blobPositions.current[0];
+          const dx = pos.x - lead.x;
+          const dy = pos.y - lead.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > MAX_TRAIL_DIST) {
+            const ratio = MAX_TRAIL_DIST / dist;
+            pos.x = lead.x + dx * ratio;
+            pos.y = lead.y + dy * ratio;
+          }
+        }
+
+        const delta = Math.max(Math.abs(tx - pos.x), Math.abs(ty - pos.y));
+        if (delta > maxDelta) maxDelta = delta;
+      }
+
+      if (maxDelta < SETTLE_EPSILON) {
+        for (let i = 0; i < trailCount; i += 1) {
+          blobPositions.current[i].x = tx;
+          blobPositions.current[i].y = ty;
+        }
+        renderFrame();
+        rafId = 0;
+        return;
+      }
+
+      renderFrame();
+      rafId = window.requestAnimationFrame(animate);
+    };
+
+    const startLoop = () => {
+      if (rafId || document.hidden || !pointerPos.current.active) return;
+      lastTime = performance.now();
+      rafId = window.requestAnimationFrame(animate);
+    };
+
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
       const wasActive = pointerPos.current.active;
@@ -103,11 +204,12 @@ export function BlobCursor({
       pointerPos.current.active = true;
 
       if (!wasActive) {
-        // Snap trail on first appearance so it doesn't fly in from offscreen
-        blobPositions.current.forEach((p) => {
-          p.x = e.clientX;
-          p.y = e.clientY;
-        });
+        // Snap box + trail on first appearance so it doesn't fly in from offscreen
+        for (let i = 0; i < trailCount; i += 1) {
+          blobPositions.current[i].x = e.clientX;
+          blobPositions.current[i].y = e.clientY;
+        }
+        renderFrame();
       }
 
       const target = e.target as HTMLElement | null;
@@ -116,20 +218,26 @@ export function BlobCursor({
       if (containerRef.current) {
         containerRef.current.style.opacity = String(layerOpacity);
       }
+      startLoop();
     };
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return;
       pointerPos.current.pressing = true;
+      renderFrame();
+      startLoop();
     };
 
     const onPointerUp = () => {
       pointerPos.current.pressing = false;
+      renderFrame();
+      startLoop();
     };
 
     const onPointerLeave = () => {
       pointerPos.current.active = false;
       pointerPos.current.pressing = false;
+      stopLoop();
       if (containerRef.current) {
         containerRef.current.style.opacity = '0';
       }
@@ -138,6 +246,15 @@ export function BlobCursor({
     const onPointerEnter = () => {
       if (pointerPos.current.active && containerRef.current) {
         containerRef.current.style.opacity = String(layerOpacity);
+        startLoop();
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopLoop();
+      } else if (pointerPos.current.active) {
+        startLoop();
       }
     };
 
@@ -147,50 +264,17 @@ export function BlobCursor({
     window.addEventListener('pointercancel', onPointerUp, { passive: true });
     document.addEventListener('pointerleave', onPointerLeave);
     document.addEventListener('pointerenter', onPointerEnter);
-
-    let rafId = 0;
-    let lastTime = performance.now();
-    // Snappy leading blob for precision without the native arrow, silky liquid tail
-    const speeds = [38, 16, 9];
-
-    const animate = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-      lastTime = now;
-
-      const { x: tx, y: ty, hoveringInteractive, pressing } = pointerPos.current;
-
-      for (let i = 0; i < trailCount; i += 1) {
-        const pos = blobPositions.current[i];
-        const speed = speeds[i] ?? Math.max(4, 18 - i * 4.5);
-        const factor = 1 - Math.exp(-speed * dt);
-        pos.x += (tx - pos.x) * factor;
-        pos.y += (ty - pos.y) * factor;
-
-        const el = blobRefs.current[i];
-        if (el) {
-          let scale = 1;
-          if (i === 0 && pressing) {
-            scale = 0.88;
-          } else if (hoveringInteractive) {
-            scale = i === 0 ? 1.18 : 1.08;
-          }
-          el.style.transform = `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale})`;
-        }
-      }
-
-      rafId = window.requestAnimationFrame(animate);
-    };
-
-    rafId = window.requestAnimationFrame(animate);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      stopLoop();
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
       document.removeEventListener('pointerleave', onPointerLeave);
       document.removeEventListener('pointerenter', onPointerEnter);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [isActive, trailCount, layerOpacity]);
 
@@ -226,8 +310,13 @@ export function BlobCursor({
       )}
 
       <div
-        className="pointer-events-none absolute inset-0"
+        ref={boxRef}
+        data-testid="blob-cursor-box"
+        className="pointer-events-none absolute left-0 top-0 will-change-transform"
         style={{
+          width: `${BOX_SIZE}px`,
+          height: `${BOX_SIZE}px`,
+          transform: 'translate3d(-300px, -300px, 0)',
           filter: useFilter ? 'url(#focus-blob-goo)' : undefined,
         }}
       >
