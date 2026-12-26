@@ -16,12 +16,12 @@ Mở trực tiếp trên trình duyệt (máy tính & điện thoại, không c�
 
 ---
 
-## Tải bản dùng thử cho Windows (v1.1.0)
+## Tải bản dùng thử cho Windows (v1.2.0)
 
 Tải trực tiếp tại trang **[GitHub Releases — Bản mới nhất](https://github.com/hnit3107/focus-room/releases/latest)**:
 
-- **Bản chạy ngay không cần cài (Portable):** `PhongHocNho-3107-ChayNgay-Portable-v1.1.0.zip` (~107 MB)
-- **Bản cài đặt đầy đủ Windows (Setup):** `PhongHocNho-3107-CaiDat-Windows-v1.1.0.zip` (~119 MB)
+- **Bản chạy ngay không cần cài (Portable):** `PhongHocNho-3107-ChayNgay-Portable-v1.2.0.zip`
+- **Bản cài đặt đầy đủ Windows (Setup):** `PhongHocNho-3107-CaiDat-Windows-v1.2.0.zip`
 
 > **Lưu ý Windows SmartScreen:** Vì đây là ứng dụng indie chưa mua chứng chỉ ký số thương mại, lần mở đầu Windows có thể hiện cảnh báo màu xanh. Bạn chỉ cần bấm **More info** (Thông tin thêm) → **Run anyway** (Vẫn chạy).
 
@@ -37,8 +37,12 @@ Tải trực tiếp tại trang **[GitHub Releases — Bản mới nhất](https
 - **Nhạc YouTube tích hợp:** Dán link video hoặc playlist YouTube, chỉnh âm lượng và tắt/bật độc lập với âm thanh nền.
 - **Giấy note (Sticky Notes) & Sổ nháp:** 4 tông màu pastel, nghiêng tự nhiên, kéo-thả sắp xếp, ghim vào đồng hồ Pomodoro và tự hoàn thành khi xong đủ phiên.
 - **Nhật ký tập trung:** Biểu đồ 7/30 ngày, lịch ngày, heatmap 12 tuần, mục tiêu mỗi ngày và sao lưu JSON.
-- **Đồng bộ đám mây Offline-First (Supabase):** Không đăng nhập vẫn lưu đầy đủ trên máy. Khi đăng nhập, dữ liệu tự đồng bộ lên tài khoản — học lúc mất mạng vẫn lưu trên máy và **tự động đẩy lên cloud ngay khi có mạng lại**.
-- **Con trỏ giọt mực (Blob Cursor):** Mặc định ẩn con trỏ chuột hệ thống và chỉ hiện 3 giọt mực đồng bộ màu giao diện (có thể bật/tắt bất cứ lúc nào trong **Cài đặt → Con trỏ giọt mực**).
+- **Đồng bộ đám mây theo từng bản ghi (`updated_at`):** Không đăng nhập vẫn lưu đầy đủ trên máy. Khi đăng nhập, từng ghi chú, phiên học và cài đặt được đồng bộ & gộp độc lập qua Supabase (hỗ trợ học offline và tự đẩy khi có mạng lại).
+- **Chế độ Demo tách biệt:** Dữ liệu mẫu chỉ dùng xem thử biểu đồ, có nhãn rõ ràng, không cộng vào chuỗi ngày thật và không đẩy lên cloud.
+- **Phòng học chung & Chat Realtime (Supabase):** Tạo/vào phòng bằng mã hoặc link `?room=CODE`, hiển thị thời gian tập trung cá nhân của từng thành viên, đồng bộ 3 lớp chống mất trạng thái và trò chuyện trực tiếp trong phiên.
+- **Electron scheme cố định (`app://phonghocnho/`):** Dữ liệu cục bộ không phụ thuộc cổng mạng động khi mở lại ứng dụng Windows.
+- **Tối ưu RAM/GPU:** Con trỏ giọt mực thu gọn hộp lọc `180×180px` và tự dừng animation khi đứng yên, canvas mưa `DPR=1`, khởi tạo lười kênh âm thanh và giải phóng tiến trình đồng hồ nổi (`miniWindow`) khi không hiển thị.
+- **Con trỏ giọt mực (Blob Cursor):** Mặc định bật (ẩn con trỏ chuột hệ thống trên desktop và chỉ hiện 3 giọt mực đồng bộ màu giao diện; có thể tắt/bật bất cứ lúc nào trong **Cài đặt → Con trỏ giọt mực**).
 
 ---
 
