@@ -16,12 +16,12 @@ Mở trực tiếp trên trình duyệt (máy tính & điện thoại, không c�
 
 ---
 
-## Tải bản dùng thử cho Windows (v1.2.0)
+## Tải bản dùng thử cho Windows (v1.2.1)
 
 Tải trực tiếp tại trang **[GitHub Releases — Bản mới nhất](https://github.com/hnit3107/focus-room/releases/latest)**:
 
-- **Bản chạy ngay không cần cài (Portable):** `PhongHocNho-3107-ChayNgay-Portable-v1.2.0.zip`
-- **Bản cài đặt đầy đủ Windows (Setup):** `PhongHocNho-3107-CaiDat-Windows-v1.2.0.zip`
+- **Bản chạy ngay không cần cài (Portable):** `PhongHocNho-3107-ChayNgay-Portable-v1.2.1.zip`
+- **Bản cài đặt đầy đủ Windows (Setup):** `PhongHocNho-3107-CaiDat-Windows-v1.2.1.zip`
 
 > **Lưu ý Windows SmartScreen:** Vì đây là ứng dụng indie chưa mua chứng chỉ ký số thương mại, lần mở đầu Windows có thể hiện cảnh báo màu xanh. Bạn chỉ cần bấm **More info** (Thông tin thêm) → **Run anyway** (Vẫn chạy).
 
@@ -34,7 +34,7 @@ Tải trực tiếp tại trang **[GitHub Releases — Bản mới nhất](https
 - **Chuông báo hết giờ reo liên tục:** Khi hết giờ, chuông lặp liên tục tới khi bạn chủ động bấm **Tắt chuông** (trên app, đồng hồ nổi, khay hệ thống hoặc phím `Esc`) để nhắc nhở tối đa.
 - **Chạy nền & Đồng hồ nổi (Always-on-top):** Thu nhỏ app vẫn giữ trên thanh tác vụ Windows (Taskbar) để mở lại nhanh, đồng thời hiện đồng hồ đếm ngược nổi kèm **đồng hồ cát SVG động** chảy cát theo thời gian thực (và hỗ trợ Document PiP trên Chrome/Edge).
 - **6 âm thanh nền 100% offline:** *Tiếng mưa*, *Quán cà phê*, *Gõ phím cơ*, *Lò sưởi củi*, *Đêm hè*, *Quạt bàn êm* (tổng hợp trực tiếp bằng Web Audio API, không phụ thuộc link MP3 ngoài), kèm lưu preset riêng & hẹn giờ tắt.
-- **Nhạc YouTube tích hợp:** Dán link video hoặc playlist YouTube, chỉnh âm lượng và tắt/bật độc lập với âm thanh nền.
+- **Tìm & phát nhạc thông minh (không hiện video):** Gõ tên bài hát/ca sĩ hoặc dán link YouTube đều tự phát ngay với thẻ phát chỉ có âm thanh gọn nhẹ (ảnh bìa `48×48`, Phát/Tạm dừng, Lưu, Dừng & thanh âm lượng độc lập với âm thanh nền). Tự chuyển bài khác nếu bị chủ kênh chặn nhúng.
 - **Giấy note (Sticky Notes) & Sổ nháp:** 4 tông màu pastel, nghiêng tự nhiên, kéo-thả sắp xếp, ghim vào đồng hồ Pomodoro và tự hoàn thành khi xong đủ phiên.
 - **Nhật ký tập trung:** Biểu đồ 7/30 ngày, lịch ngày, heatmap 12 tuần, mục tiêu mỗi ngày và sao lưu JSON.
 - **Đồng bộ đám mây theo từng bản ghi (`updated_at`):** Không đăng nhập vẫn lưu đầy đủ trên máy. Khi đăng nhập, từng ghi chú, phiên học và cài đặt được đồng bộ & gộp độc lập qua Supabase (hỗ trợ học offline và tự đẩy khi có mạng lại).
