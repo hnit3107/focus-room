@@ -416,6 +416,106 @@ function registerIpc() {
     }
     updateTrayUI();
   });
+
+  ipcMain.handle('youtube:control', async (_event, payload) => {
+    if (!mainWindow || mainWindow.isDestroyed() || !payload || typeof payload !== 'object') {
+      return { ok: false, playerState: -1, errorCode: null };
+    }
+
+    const rawAction = payload.action;
+    const action =
+      rawAction === 'volume' ||
+      rawAction === 'play' ||
+      rawAction === 'pause' ||
+      rawAction === 'state'
+        ? rawAction
+        : null;
+    if (!action) {
+      return { ok: false, playerState: -1, errorCode: null };
+    }
+
+    const safeVol = Math.max(0, Math.min(100, Math.round(Number(payload.volume) || 0)));
+    const safeMuted = Boolean(payload.muted);
+
+    const mainFrame = mainWindow.webContents.mainFrame;
+    const frames = mainFrame.framesInSubtree || mainFrame.frames || [];
+    const ytFrame = frames.find(
+      (f) =>
+        typeof f.url === 'string' &&
+        (f.url.startsWith('https://www.youtube.com/embed/') ||
+          f.url.startsWith('https://www.youtube-nocookie.com/embed/')),
+    );
+
+    if (!ytFrame) {
+      return { ok: false, playerState: -1, errorCode: null };
+    }
+
+    const script = `(() => {
+      try {
+        const action = ${JSON.stringify(action)};
+        const vol = ${safeVol};
+        const muted = ${safeMuted};
+        const player = document.getElementById('movie_player');
+        const videos = document.querySelectorAll('video');
+        if (action === 'volume' || action === 'play') {
+          if (player) {
+            if (typeof player.setVolume === 'function') player.setVolume(vol);
+            if (muted) {
+              if (typeof player.mute === 'function') player.mute();
+            } else {
+              if (typeof player.unMute === 'function') player.unMute();
+            }
+          }
+          for (const v of videos) {
+            v.volume = vol / 100;
+            v.muted = muted;
+          }
+        }
+        if (action === 'play') {
+          if (player && typeof player.playVideo === 'function') player.playVideo();
+          for (const v of videos) {
+            if (v.paused) v.play().catch(() => {});
+          }
+        } else if (action === 'pause') {
+          if (player && typeof player.pauseVideo === 'function') player.pauseVideo();
+          for (const v of videos) {
+            if (!v.paused) v.pause();
+          }
+        }
+        let playerState = -1;
+        if (player && typeof player.getPlayerState === 'function') {
+          playerState = Number(player.getPlayerState());
+        } else if (videos.length > 0) {
+          const v0 = videos[0];
+          if (v0.ended) playerState = 0;
+          else if (!v0.paused) playerState = 1;
+          else playerState = 2;
+        }
+        let errorCode = null;
+        const errEl = document.querySelector('.ytp-error-content-wrap');
+        if (errEl && errEl.offsetParent !== null) {
+          errorCode = 150;
+        }
+        return { ok: true, playerState, errorCode };
+      } catch {
+        return { ok: false, playerState: -1, errorCode: null };
+      }
+    })()`;
+
+    try {
+      const result = await ytFrame.executeJavaScript(script, true);
+      if (result && typeof result === 'object') {
+        return {
+          ok: Boolean(result.ok),
+          playerState: typeof result.playerState === 'number' ? result.playerState : -1,
+          errorCode: typeof result.errorCode === 'number' ? result.errorCode : null,
+        };
+      }
+      return { ok: false, playerState: -1, errorCode: null };
+    } catch {
+      return { ok: false, playerState: -1, errorCode: null };
+    }
+  });
 }
 
 async function createWindow() {

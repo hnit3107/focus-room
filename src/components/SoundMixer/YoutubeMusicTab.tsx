@@ -84,14 +84,22 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
   const [userPaused, setUserPaused] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const didMountAudioSync = useRef(false);
   const autoSkipCountRef = useRef(0);
   const lastSearchIdRef = useRef(0);
   const userPausedRef = useRef(false);
+  const ytReadyRef = useRef(false);
+  const handshakeTimerRef = useRef<number | null>(null);
+  const latestVolRef = useRef(youtubeVolume);
+  const latestMutedRef = useRef(youtubeMuted);
 
   useEffect(() => {
     userPausedRef.current = userPaused;
   }, [userPaused]);
+
+  useEffect(() => {
+    latestVolRef.current = youtubeVolume;
+    latestMutedRef.current = youtubeMuted;
+  }, [youtubeVolume, youtubeMuted]);
 
   const activeTrack = playingYoutubeId
     ? youtubeTracks.find((t) => t.id === playingYoutubeId) ?? null
@@ -116,7 +124,15 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
     ? `https://i.ytimg.com/vi/${activeTrack.videoId}/mqdefault.jpg`
     : null;
 
+  const clearHandshakeTimer = () => {
+    if (handshakeTimerRef.current !== null) {
+      window.clearInterval(handshakeTimerRef.current);
+      handshakeTimerRef.current = null;
+    }
+  };
+
   const stopAllMusic = () => {
+    clearHandshakeTimer();
     playYoutubeTrack(null);
     playQuickYoutubeTrack(null);
     setInfoMsg(null);
@@ -128,22 +144,40 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
   const handleTogglePlayPause = () => {
     const iframe = iframeRef.current;
     if (!iframe || !activeTrack) return;
-    if (userPaused || playerState === 2 || playerState === 0) {
+    const desktopControl = window.desktopApp?.controlYoutube;
+    const shouldResume = userPaused || playerState === 2 || playerState === 0;
+
+    if (shouldResume) {
       setUserPaused(false);
-      sendYoutubeCommand(iframe, 'playVideo');
       setPlayerState(1);
+      if (desktopControl) {
+        void desktopControl({
+          action: 'play',
+          volume: latestVolRef.current,
+          muted: latestMutedRef.current,
+        });
+      } else {
+        sendYoutubeCommand(iframe, 'playVideo');
+      }
     } else {
       setUserPaused(true);
-      sendYoutubeCommand(iframe, 'pauseVideo');
       setPlayerState(2);
+      if (desktopControl) {
+        void desktopControl({ action: 'pause' });
+      } else {
+        sendYoutubeCommand(iframe, 'pauseVideo');
+      }
     }
   };
 
   // Reset error & playback state when switching tracks
   useEffect(() => {
+    clearHandshakeTimer();
+    ytReadyRef.current = false;
     setPlayerErrorCode(null);
     setPlayerState(-1);
     setUserPaused(false);
+    return () => clearHandshakeTimer();
   }, [activeTrack?.id, activeTrack?.videoId]);
 
   // Auto-skip to next search result if a track is blocked from embedding (error 101 / 150)
@@ -164,21 +198,74 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
     playQuickYoutubeTrack(toQuickTrack(searchResults[nextIdx]));
   }, [playerErrorCode, activeTrack?.videoId, searchResults, playQuickYoutubeTrack]);
 
-  // Push mute/volume ONLY when user explicitly changes them (avoid un-gestured unMute on mount)
+  // Push mute/volume immediately on change (native IPC on Electron, postMessage on Web)
   useEffect(() => {
-    if (!didMountAudioSync.current) {
-      didMountAudioSync.current = true;
+    if (!activeTrack) return;
+    const desktopControl = window.desktopApp?.controlYoutube;
+    if (desktopControl) {
+      void desktopControl({
+        action: 'volume',
+        volume: youtubeVolume,
+        muted: youtubeMuted,
+      });
       return;
     }
+
     const iframe = iframeRef.current;
-    if (!activeTrack || !iframe) return;
+    if (!iframe) return;
     sendYoutubeCommand(iframe, 'setVolume', [youtubeMuted ? 0 : youtubeVolume]);
     sendYoutubeCommand(iframe, youtubeMuted ? 'mute' : 'unMute');
   }, [activeTrack, youtubeMuted, youtubeVolume]);
 
-  // Listen for YouTube player events: onReady / onStateChange / infoDelivery / onError
+  // Electron native child-frame volume sync & player state polling (bypasses app:// origin mismatch)
   useEffect(() => {
-    if (!activeTrack) return;
+    const desktopControl = window.desktopApp?.controlYoutube;
+    if (!activeTrack || !desktopControl) return;
+
+    let cancelled = false;
+    const syncDesktopState = async (applyVol: boolean) => {
+      const res = await desktopControl({
+        action: applyVol ? 'volume' : 'state',
+        volume: latestVolRef.current,
+        muted: latestMutedRef.current,
+      });
+      if (cancelled || !res.ok) return;
+
+      if (typeof res.errorCode === 'number') {
+        setPlayerErrorCode(res.errorCode);
+        return;
+      }
+      if (typeof res.playerState === 'number' && res.playerState !== -1) {
+        setPlayerState(res.playerState);
+        if (res.playerState === 0 && !activeHasValidPlaylist && !userPausedRef.current) {
+          void desktopControl({
+            action: 'play',
+            volume: latestVolRef.current,
+            muted: latestMutedRef.current,
+          });
+        }
+      }
+    };
+
+    const t1 = window.setTimeout(() => void syncDesktopState(true), 450);
+    const t2 = window.setTimeout(() => void syncDesktopState(true), 1100);
+    const t3 = window.setTimeout(() => void syncDesktopState(true), 2200);
+    const intervalId = window.setInterval(() => {
+      void syncDesktopState(false);
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+      window.clearInterval(intervalId);
+    };
+  }, [activeTrack, activeHasValidPlaylist]);
+
+  // Web postMessage listener for YouTube player events: onReady / onStateChange / infoDelivery / onError
+  useEffect(() => {
+    if (!activeTrack || window.desktopApp?.controlYoutube) return;
     const onMessage = (e: MessageEvent) => {
       if (typeof e.origin !== 'string' || !e.origin.includes('youtube.com')) return;
       if (typeof e.data !== 'string') return;
@@ -194,10 +281,16 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
         }
 
         if (parsed.event === 'onReady') {
+          ytReadyRef.current = true;
+          clearHandshakeTimer();
           const iframe = iframeRef.current;
-          sendYoutubeCommand(iframe, 'setVolume', [youtubeMuted ? 0 : youtubeVolume]);
-          if (youtubeMuted) {
+          sendYoutubeCommand(iframe, 'setVolume', [
+            latestMutedRef.current ? 0 : latestVolRef.current,
+          ]);
+          if (latestMutedRef.current) {
             sendYoutubeCommand(iframe, 'mute');
+          } else {
+            sendYoutubeCommand(iframe, 'unMute');
           }
           if (!userPausedRef.current) {
             sendYoutubeCommand(iframe, 'playVideo');
@@ -206,6 +299,8 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
         }
 
         if (parsed.event === 'onStateChange' && typeof parsed.info === 'number') {
+          ytReadyRef.current = true;
+          clearHandshakeTimer();
           setPlayerState(parsed.info);
           if (parsed.info === 0 && !activeHasValidPlaylist && !userPausedRef.current) {
             sendYoutubeCommand(iframeRef.current, 'playVideo');
@@ -216,16 +311,28 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
         if (
           parsed.event === 'infoDelivery' &&
           parsed.info &&
-          typeof parsed.info === 'object' &&
-          typeof parsed.info.playerState === 'number'
+          typeof parsed.info === 'object'
         ) {
-          setPlayerState(parsed.info.playerState);
-          if (
-            parsed.info.playerState === 0 &&
-            !activeHasValidPlaylist &&
-            !userPausedRef.current
-          ) {
-            sendYoutubeCommand(iframeRef.current, 'playVideo');
+          if (!ytReadyRef.current) {
+            ytReadyRef.current = true;
+            clearHandshakeTimer();
+            const iframe = iframeRef.current;
+            sendYoutubeCommand(iframe, 'setVolume', [
+              latestMutedRef.current ? 0 : latestVolRef.current,
+            ]);
+            if (latestMutedRef.current) {
+              sendYoutubeCommand(iframe, 'mute');
+            }
+          }
+          if (typeof parsed.info.playerState === 'number') {
+            setPlayerState(parsed.info.playerState);
+            if (
+              parsed.info.playerState === 0 &&
+              !activeHasValidPlaylist &&
+              !userPausedRef.current
+            ) {
+              sendYoutubeCommand(iframeRef.current, 'playVideo');
+            }
           }
         }
       } catch {
@@ -234,15 +341,44 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [activeTrack, activeHasValidPlaylist, youtubeMuted, youtubeVolume]);
+  }, [activeTrack, activeHasValidPlaylist]);
 
   const handleIframeLoad = () => {
-    const iframe = iframeRef.current;
-    subscribeYoutubeListening(iframe);
-    sendYoutubeCommand(iframe, 'setVolume', [youtubeMuted ? 0 : youtubeVolume]);
-    if (youtubeMuted) {
-      sendYoutubeCommand(iframe, 'mute');
+    const desktopControl = window.desktopApp?.controlYoutube;
+    if (desktopControl) {
+      void desktopControl({
+        action: 'volume',
+        volume: latestVolRef.current,
+        muted: latestMutedRef.current,
+      });
+      return;
     }
+
+    // Retry YouTube widget listening handshake until onReady/infoDelivery arrives (max 15 tries)
+    clearHandshakeTimer();
+    ytReadyRef.current = false;
+    let attempts = 0;
+
+    const sendHandshake = () => {
+      if (ytReadyRef.current || !iframeRef.current) {
+        clearHandshakeTimer();
+        return;
+      }
+      attempts += 1;
+      subscribeYoutubeListening(iframeRef.current);
+      sendYoutubeCommand(iframeRef.current, 'setVolume', [
+        latestMutedRef.current ? 0 : latestVolRef.current,
+      ]);
+      if (latestMutedRef.current) {
+        sendYoutubeCommand(iframeRef.current, 'mute');
+      }
+      if (attempts >= 15) {
+        clearHandshakeTimer();
+      }
+    };
+
+    sendHandshake();
+    handshakeTimerRef.current = window.setInterval(sendHandshake, 450);
   };
 
   const runSearch = async (rawQuery: string) => {

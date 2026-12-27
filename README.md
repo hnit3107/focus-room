@@ -16,12 +16,12 @@ Mở trực tiếp trên trình duyệt (máy tính & điện thoại, không c�
 
 ---
 
-## Tải bản dùng thử cho Windows (v1.2.2)
+## Tải bản dùng thử cho Windows (v1.2.3)
 
 Tải trực tiếp tại trang **[GitHub Releases — Bản mới nhất](https://github.com/hnit3107/focus-room/releases/latest)**:
 
-- **Bản chạy ngay không cần cài (Portable):** `PhongHocNho-3107-ChayNgay-Portable-v1.2.2.zip`
-- **Bản cài đặt đầy đủ Windows (Setup):** `PhongHocNho-3107-CaiDat-Windows-v1.2.2.zip`
+- **Bản chạy ngay không cần cài (Portable):** `PhongHocNho-3107-ChayNgay-Portable-v1.2.3.zip`
+- **Bản cài đặt đầy đủ Windows (Setup):** `PhongHocNho-3107-CaiDat-Windows-v1.2.3.zip`
 
 > **Lưu ý Windows SmartScreen:** Vì đây là ứng dụng indie chưa mua chứng chỉ ký số thương mại, lần mở đầu Windows có thể hiện cảnh báo màu xanh. Bạn chỉ cần bấm **More info** (Thông tin thêm) → **Run anyway** (Vẫn chạy).
 

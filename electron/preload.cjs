@@ -19,4 +19,5 @@ contextBridge.exposeInMainWorld('desktopApp', {
       ipcRenderer.removeListener('timer:command', listener);
     };
   },
+  controlYoutube: (payload) => ipcRenderer.invoke('youtube:control', payload),
 });

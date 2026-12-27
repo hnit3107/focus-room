@@ -13,6 +13,18 @@ export interface DesktopTimerSnapshot {
   theme: ThemeMode;
 }
 
+export interface YoutubeControlPayload {
+  action: 'volume' | 'play' | 'pause' | 'state';
+  volume?: number;
+  muted?: boolean;
+}
+
+export interface YoutubeControlResult {
+  ok: boolean;
+  playerState: number;
+  errorCode?: number | null;
+}
+
 export interface DesktopAppBridge {
   isDesktop: boolean;
   platform: string;
@@ -20,6 +32,7 @@ export interface DesktopAppBridge {
   enterBackgroundMiniMode?: () => void;
   setMinimizeToMiniTimer?: (enabled: boolean) => void;
   onMiniCommand?: (callback: (command: MiniTimerCommand) => void) => () => void;
+  controlYoutube?: (payload: YoutubeControlPayload) => Promise<YoutubeControlResult>;
 }
 
 interface DocumentPictureInPictureAPI {

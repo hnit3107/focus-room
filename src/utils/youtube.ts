@@ -161,7 +161,13 @@ export function sendYoutubeCommand(
   if (!iframe?.contentWindow) return;
   try {
     iframe.contentWindow.postMessage(
-      JSON.stringify({ event: 'command', func, args }),
+      JSON.stringify({
+        event: 'command',
+        func,
+        args,
+        id: 'focus-room-yt',
+        channel: 'widget',
+      }),
       '*',
     );
   } catch {
@@ -176,7 +182,11 @@ export function subscribeYoutubeListening(iframe: HTMLIFrameElement | null): voi
   if (!iframe?.contentWindow) return;
   try {
     iframe.contentWindow.postMessage(
-      JSON.stringify({ event: 'listening', id: 'focus-room-yt' }),
+      JSON.stringify({
+        event: 'listening',
+        id: 'focus-room-yt',
+        channel: 'widget',
+      }),
       '*',
     );
   } catch {
