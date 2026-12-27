@@ -2,12 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookmarkCheck,
   BookmarkPlus,
-  ChevronDown,
-  ChevronUp,
   ExternalLink,
   ListMusic,
   Loader2,
   Music2,
+  Pause,
   Play,
   Search,
   Square,
@@ -80,12 +79,19 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [playerErrorCode, setPlayerErrorCode] = useState<number | null>(null);
-  const [collapsedVideo, setCollapsedVideo] = useState(false);
+  // YouTube playerState: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering
+  const [playerState, setPlayerState] = useState<number>(-1);
+  const [userPaused, setUserPaused] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const didMountAudioSync = useRef(false);
   const autoSkipCountRef = useRef(0);
   const lastSearchIdRef = useRef(0);
+  const userPausedRef = useRef(false);
+
+  useEffect(() => {
+    userPausedRef.current = userPaused;
+  }, [userPaused]);
 
   const activeTrack = playingYoutubeId
     ? youtubeTracks.find((t) => t.id === playingYoutubeId) ?? null
@@ -106,16 +112,38 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
     return set;
   }, [youtubeTracks]);
 
+  const coverUrl = activeTrack?.videoId
+    ? `https://i.ytimg.com/vi/${activeTrack.videoId}/mqdefault.jpg`
+    : null;
+
   const stopAllMusic = () => {
     playYoutubeTrack(null);
     playQuickYoutubeTrack(null);
     setInfoMsg(null);
     setPlayerErrorCode(null);
+    setPlayerState(-1);
+    setUserPaused(false);
   };
 
-  // Reset embed error when switching tracks
+  const handleTogglePlayPause = () => {
+    const iframe = iframeRef.current;
+    if (!iframe || !activeTrack) return;
+    if (userPaused || playerState === 2 || playerState === 0) {
+      setUserPaused(false);
+      sendYoutubeCommand(iframe, 'playVideo');
+      setPlayerState(1);
+    } else {
+      setUserPaused(true);
+      sendYoutubeCommand(iframe, 'pauseVideo');
+      setPlayerState(2);
+    }
+  };
+
+  // Reset error & playback state when switching tracks
   useEffect(() => {
     setPlayerErrorCode(null);
+    setPlayerState(-1);
+    setUserPaused(false);
   }, [activeTrack?.id, activeTrack?.videoId]);
 
   // Auto-skip to next search result if a track is blocked from embedding (error 101 / 150)
@@ -148,7 +176,7 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
     sendYoutubeCommand(iframe, youtubeMuted ? 'mute' : 'unMute');
   }, [activeTrack, youtubeMuted, youtubeVolume]);
 
-  // Listen for YouTube player events: onError feedback + reliable single-video loop on end
+  // Listen for YouTube player events: onReady / onStateChange / infoDelivery / onError
   useEffect(() => {
     if (!activeTrack) return;
     const onMessage = (e: MessageEvent) => {
@@ -171,6 +199,17 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
           if (youtubeMuted) {
             sendYoutubeCommand(iframe, 'mute');
           }
+          if (!userPausedRef.current) {
+            sendYoutubeCommand(iframe, 'playVideo');
+          }
+          return;
+        }
+
+        if (parsed.event === 'onStateChange' && typeof parsed.info === 'number') {
+          setPlayerState(parsed.info);
+          if (parsed.info === 0 && !activeHasValidPlaylist && !userPausedRef.current) {
+            sendYoutubeCommand(iframeRef.current, 'playVideo');
+          }
           return;
         }
 
@@ -178,10 +217,16 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
           parsed.event === 'infoDelivery' &&
           parsed.info &&
           typeof parsed.info === 'object' &&
-          parsed.info.playerState === 0 &&
-          !activeHasValidPlaylist
+          typeof parsed.info.playerState === 'number'
         ) {
-          sendYoutubeCommand(iframeRef.current, 'playVideo');
+          setPlayerState(parsed.info.playerState);
+          if (
+            parsed.info.playerState === 0 &&
+            !activeHasValidPlaylist &&
+            !userPausedRef.current
+          ) {
+            sendYoutubeCommand(iframeRef.current, 'playVideo');
+          }
         }
       } catch {
         // Ignore unrelated postMessage payloads
@@ -221,8 +266,6 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
 
       setSearchResults(results);
       autoSkipCountRef.current = 0;
-      setCollapsedVideo(false);
-      // Automatically start playing result #1
       playQuickYoutubeTrack(toQuickTrack(results[0]));
     } catch (err) {
       if (searchToken !== lastSearchIdRef.current) return;
@@ -254,7 +297,6 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
       }
       setQueryInput('');
       setSearchResults([]);
-      setCollapsedVideo(false);
       autoSkipCountRef.current = 0;
 
       void fetchYoutubeTitle(res.normalizedUrl).then((fetched) => {
@@ -280,7 +322,14 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
     }
   };
 
-  const showFullPlayer = isTabVisible && !collapsedVideo;
+  const isPausedView = userPaused || playerState === 2;
+  const statusLabel = youtubeMuted
+    ? 'Đã tắt tiếng nhạc'
+    : isPausedView
+      ? 'Đang tạm dừng'
+      : playerState === 1
+        ? `Đang phát • ${youtubeVolume}%`
+        : 'Đang tải nhạc...';
 
   return (
     <div className={isTabVisible ? 'mt-4 space-y-3.5' : 'mt-3'}>
@@ -415,7 +464,6 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
                         autoSkipCountRef.current = 0;
                         setPlayerErrorCode(null);
                         setInfoMsg(null);
-                        setCollapsedVideo(false);
                         playQuickYoutubeTrack(toQuickTrack(item));
                       }}
                       className="flex flex-1 items-center gap-2.5 min-w-0 text-left cursor-pointer"
@@ -469,76 +517,134 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
             </div>
           </div>
         )}
+      </div>
 
-        {/* Full-tab player header + independent mute/volume controls */}
-        {activeTrack && embedUrl ? (
-          <div className="rounded-2xl border border-[var(--accent-primary)]/40 bg-[var(--bg-elevated)]/70 px-3 py-2.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <span
-                  className={`h-2 w-2 rounded-full shrink-0 ${
-                    youtubeMuted
-                      ? 'bg-[var(--accent-danger)]'
-                      : 'bg-[var(--accent-primary)] animate-pulse'
-                  }`}
-                  aria-hidden="true"
-                />
-                <span className="truncate text-xs font-medium text-[var(--text-primary)]">
-                  {activeTrack.title}
-                </span>
-              </div>
+      {/* Persistent Audio-Only Player Card:
+          Always stays in the exact same DOM position across both tabs so switching
+          tabs never reloads the audio engine. The YouTube iframe lives in-viewport at
+          48x48px directly behind the opaque album cover tile so Chromium/Edge never
+          throttles audio playback while zero video UI is shown to the user. */}
+      {activeTrack && embedUrl ? (
+        <div
+          data-testid="youtube-player-shell"
+          className="rounded-2xl border border-[var(--accent-primary)]/40 bg-[var(--bg-elevated)]/70 p-2.5 space-y-2.5"
+        >
+          <div className="flex items-center gap-2.5">
+            {/* 48x48 Cover Art tile covering the live in-viewport audio iframe */}
+            <div
+              data-testid="youtube-iframe-wrap"
+              className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+            >
+              <iframe
+                ref={iframeRef}
+                key={embedUrl}
+                src={embedUrl}
+                title={activeTrack.title}
+                tabIndex={-1}
+                aria-hidden="true"
+                onLoad={handleIframeLoad}
+                referrerPolicy="strict-origin-when-cross-origin"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                className="pointer-events-none absolute inset-0 z-0 h-full w-full border-0"
+              />
 
-              <div className="flex items-center gap-1 shrink-0">
-                {isQuickTrackUnsaved && (
-                  <button
-                    type="button"
-                    onClick={() => handleSaveTrack(activeTrack)}
-                    aria-label="Lưu bài đang phát vào danh sách"
-                    title="Lưu vào danh sách đã lưu"
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--accent-primary-soft)] px-2 text-[11px] font-medium text-[var(--accent-primary)] hover:opacity-90 cursor-pointer"
-                  >
-                    <BookmarkPlus className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Lưu</span>
-                  </button>
+              <div className="relative z-10 flex h-full w-full items-center justify-center bg-[var(--bg-surface)]">
+                {coverUrl ? (
+                  <img
+                    src={coverUrl}
+                    alt={activeTrack.title}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <Music2 className="h-5 w-5 text-[var(--accent-primary)]" strokeWidth={1.85} />
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setCollapsedVideo((v) => !v)}
-                  aria-label={collapsedVideo ? 'Hiện khung video' : 'Thu gọn khung video'}
-                  title={collapsedVideo ? 'Hiện video' : 'Thu gọn thành mini-player'}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  {collapsedVideo ? (
-                    <>
-                      <ChevronDown className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Video</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronUp className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Thu gọn</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={stopAllMusic}
-                  aria-label="Dừng phát nhạc"
-                  title="Dừng phát"
-                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)] hover:opacity-90 cursor-pointer"
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                </button>
+                {playerState === 1 && !youtubeMuted && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-0 flex items-center justify-center bg-black/28"
+                  >
+                    <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent-primary)] shadow-sm animate-pulse" />
+                  </span>
+                )}
               </div>
             </div>
 
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs sm:text-sm font-medium text-[var(--text-primary)]">
+                {activeTrack.title}
+              </p>
+              <p className="mt-0.5 truncate text-[11px] text-[var(--text-muted)]">
+                {statusLabel}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                data-testid="music-play-pause-btn"
+                onClick={handleTogglePlayPause}
+                aria-label={isPausedView ? 'Phát tiếp nhạc' : 'Tạm dừng nhạc'}
+                title={isPausedView ? 'Phát tiếp' : 'Tạm dừng'}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-primary)] text-[var(--accent-primary-contrast)] hover:opacity-90 cursor-pointer"
+              >
+                {isPausedView ? (
+                  <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+                ) : (
+                  <Pause className="h-3.5 w-3.5 fill-current" />
+                )}
+              </button>
+
+              {isTabVisible && isQuickTrackUnsaved && (
+                <button
+                  type="button"
+                  onClick={() => handleSaveTrack(activeTrack)}
+                  aria-label="Lưu bài đang phát vào danh sách"
+                  title="Lưu vào danh sách đã lưu"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--accent-primary-soft)] px-2 text-[11px] font-medium text-[var(--accent-primary)] hover:opacity-90 cursor-pointer"
+                >
+                  <BookmarkPlus className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Lưu</span>
+                </button>
+              )}
+
+              {!isTabVisible && (
+                <button
+                  type="button"
+                  onClick={toggleYoutubeMute}
+                  aria-label={youtubeMuted ? 'Bật tiếng nhạc' : 'Tắt tiếng nhạc'}
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border cursor-pointer ${
+                    youtubeMuted
+                      ? 'border-[var(--accent-danger)]/45 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent-primary)]'
+                  }`}
+                >
+                  {youtubeMuted ? (
+                    <VolumeX className="h-3.5 w-3.5" />
+                  ) : (
+                    <Volume2 className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={stopAllMusic}
+                aria-label="Dừng phát nhạc"
+                title="Dừng phát"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)] hover:opacity-90 cursor-pointer"
+              >
+                <Square className="h-3 w-3 fill-current" />
+              </button>
+            </div>
+          </div>
+
+          {isTabVisible && (
             <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={toggleYoutubeMute}
-                aria-label={youtubeMuted ? 'Bật tiếng nhạc YouTube' : 'Tắt tiếng nhạc YouTube'}
+                aria-label={youtubeMuted ? 'Bật tiếng nhạc' : 'Tắt tiếng nhạc'}
                 aria-pressed={youtubeMuted}
                 className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors cursor-pointer ${
                   youtubeMuted
@@ -551,7 +657,7 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
                 ) : (
                   <Volume2 className="h-3.5 w-3.5 text-[var(--accent-primary)]" />
                 )}
-                <span>{youtubeMuted ? 'Đã tắt YT' : 'Tiếng YT'}</span>
+                <span>{youtubeMuted ? 'Đã tắt' : 'Tiếng nhạc'}</span>
               </button>
 
               <input
@@ -560,7 +666,7 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
                 max={100}
                 step={1}
                 value={youtubeMuted ? 0 : youtubeVolume}
-                aria-label="Âm lượng nhạc YouTube"
+                aria-label="Âm lượng nhạc"
                 onChange={(e) => setYoutubeVolume(Number(e.target.value))}
                 className="analog-slider flex-1"
               />
@@ -569,130 +675,36 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
                 {youtubeMuted ? '0%' : `${youtubeVolume}%`}
               </span>
             </div>
+          )}
 
-            {playerErrorCode !== null && (
-              <div
-                role="alert"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] px-2.5 py-2 text-[11px] text-[var(--accent-danger)]"
+          {playerErrorCode !== null && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] px-2.5 py-2 text-[11px] text-[var(--accent-danger)]"
+            >
+              <span>
+                {EMBED_ERROR_MESSAGES[playerErrorCode] ?? 'Không thể phát nhúng bài nhạc này.'}
+              </span>
+              <a
+                href={activeTrack.url}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 shrink-0"
               >
-                <span>
-                  {EMBED_ERROR_MESSAGES[playerErrorCode] ?? 'Không thể phát nhúng video này.'}
-                </span>
-                <a
-                  href={activeTrack.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-semibold underline underline-offset-2 shrink-0"
-                >
-                  <span>Mở trên YouTube</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-elevated)]/30 px-4 py-4 text-center text-xs text-[var(--text-muted)]">
-            Gõ tên bài hát, chọn gợi ý nhanh hoặc dán link YouTube để phát ngay cùng âm thanh nền.
-          </div>
-        )}
-      </div>
-
-      {/* Persistent IN-VIEWPORT YouTube player:
-          NEVER uses display:none, opacity:0, or offscreen -9999px so Chromium/Edge
-          never throttles or stops audio playback!
-          Same DOM position in both full view and mini-player -> zero iframe reload. */}
-      {activeTrack && embedUrl && (
-        <div
-          data-testid="youtube-player-shell"
-          className={
-            showFullPlayer
-              ? 'w-full'
-              : 'flex items-center gap-2.5 rounded-2xl border border-[var(--accent-primary)]/40 bg-[var(--bg-elevated)]/70 p-2'
-          }
-        >
-          <div
-            data-testid="youtube-iframe-wrap"
-            className={
-              showFullPlayer
-                ? 'relative aspect-video w-full overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-black'
-                : 'relative h-11 w-20 shrink-0 overflow-hidden rounded-lg border border-[var(--border-subtle)] bg-black'
-            }
-          >
-            <iframe
-              ref={iframeRef}
-              key={embedUrl}
-              src={embedUrl}
-              title={activeTrack.title}
-              onLoad={handleIframeLoad}
-              referrerPolicy="strict-origin-when-cross-origin"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-              className="h-full w-full border-0"
-            />
-          </div>
-
-          {!showFullPlayer && (
-            <>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-medium text-[var(--text-primary)]">
-                  {activeTrack.title}
-                </p>
-                <p className="text-[11px] text-[var(--text-muted)] truncate">
-                  {youtubeMuted ? 'Nhạc YT đang tắt tiếng' : `Đang phát nhạc YT • ${youtubeVolume}%`}
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={toggleYoutubeMute}
-                aria-label={youtubeMuted ? 'Bật tiếng nhạc YouTube' : 'Tắt tiếng nhạc YouTube'}
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border cursor-pointer ${
-                  youtubeMuted
-                    ? 'border-[var(--accent-danger)]/45 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--accent-primary)]'
-                }`}
-              >
-                {youtubeMuted ? (
-                  <VolumeX className="h-3.5 w-3.5" />
-                ) : (
-                  <Volume2 className="h-3.5 w-3.5" />
-                )}
-              </button>
-
-              {isTabVisible && (
-                <button
-                  type="button"
-                  onClick={() => setCollapsedVideo(false)}
-                  aria-label="Mở rộng khung video"
-                  title="Mở rộng video"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <ChevronDown className="h-3.5 w-3.5" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={stopAllMusic}
-                aria-label="Dừng phát nhạc"
-                title="Dừng phát"
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)] cursor-pointer"
-              >
-                <Square className="h-3 w-3 fill-current" />
-              </button>
-            </>
+                <span>Mở ngoài</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
           )}
         </div>
-      )}
+      ) : isTabVisible ? (
+        <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-elevated)]/30 px-4 py-4 text-center text-xs text-[var(--text-muted)]">
+          Gõ tên bài hát, chọn gợi ý nhanh hoặc dán link YouTube để nghe nhạc nền ngay.
+        </div>
+      ) : null}
 
-      {/* Subtle hint & Saved tracks list (only visible on music tab) */}
+      {/* Saved tracks list (only visible on music tab) */}
       <div className={isTabVisible ? 'space-y-3' : 'hidden'}>
-        {activeTrack && (
-          <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-            Mẹo: Nếu bài đang phát bị chủ kênh chặn nhúng, bấm sang bản Audio/Lyric khác trong kết quả tìm kiếm hoặc bấm <span className="font-semibold text-[var(--text-secondary)]">▶</span> trên khung video nếu trình duyệt chặn tự phát.
-          </p>
-        )}
-
         <div>
           <div className="mb-2 flex items-center justify-between text-xs text-[var(--text-secondary)]">
             <span className="font-medium" data-testid="saved-tracks-heading">
@@ -759,12 +771,12 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
                         {isRealPlaylist ? (
                           <>
                             <ListMusic className="h-3 w-3 shrink-0" />
-                            <span>Playlist YouTube</span>
+                            <span>Playlist nhạc</span>
                           </>
                         ) : (
                           <>
                             <Music2 className="h-3 w-3 shrink-0" />
-                            <span>Video / Live YouTube</span>
+                            <span>Bài hát đã lưu</span>
                           </>
                         )}
                       </p>
