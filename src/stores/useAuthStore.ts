@@ -6,6 +6,7 @@ import { onAudioPrefsDirty } from './useAudioStore';
 import { usePomodoroStore } from './usePomodoroStore';
 import { onNotesDirty } from './useNotesStore';
 import { onHistoryDirty } from './useHistoryStore';
+import { useStudyRoomStore } from './useStudyRoomStore';
 import { resetLocalStoresForSignOut } from '../utils/syncSnapshot';
 import {
   clearDirtyQueue,
@@ -35,6 +36,21 @@ interface AuthResult {
   needsEmailConfirmation?: boolean;
 }
 
+function extractDisplayName(user: User | null): string {
+  const raw = user?.user_metadata?.display_name;
+  return typeof raw === 'string' ? raw.trim().slice(0, 24) : '';
+}
+
+function getPasswordResetRedirectUrl(): string {
+  if (typeof window === 'undefined') {
+    return 'https://phong-hoc-nho-3107.vercel.app/';
+  }
+  if (window.location.protocol === 'app:') {
+    return 'https://phong-hoc-nho-3107.vercel.app/';
+  }
+  return `${window.location.origin}${window.location.pathname}`;
+}
+
 interface AuthStoreState {
   user: User | null;
   initialized: boolean;
@@ -43,12 +59,17 @@ interface AuthStoreState {
   lastSyncedAt: number | null;
   syncError: string | null;
   modalOpen: boolean;
+  passwordRecoveryOpen: boolean;
 
   setModalOpen: (open: boolean) => void;
+  setPasswordRecoveryOpen: (open: boolean) => void;
   initAuth: () => () => void;
   signIn: (email: string, password: string) => Promise<AuthResult>;
-  signUp: (email: string, password: string) => Promise<AuthResult>;
+  signUp: (email: string, password: string, displayName?: string) => Promise<AuthResult>;
   signOut: () => Promise<void>;
+  requestPasswordReset: (email: string) => Promise<AuthResult>;
+  updatePassword: (newPassword: string) => Promise<AuthResult>;
+  updateDisplayName: (rawName: string) => Promise<AuthResult>;
   pullFromCloud: (userId: string) => Promise<void>;
   pushToCloud: () => Promise<boolean>;
   markDirty: (patch: {
@@ -82,6 +103,15 @@ function mapAuthErrorVi(message: string): string {
   ) {
     return 'Địa chỉ email không hợp lệ.';
   }
+  if (lower.includes('for security purposes') || lower.includes('email rate limit')) {
+    return 'Bạn vừa yêu cầu gửi email. Vui lòng đợi khoảng 1 phút rồi thử lại.';
+  }
+  if (lower.includes('different from the old password') || lower.includes('same_password')) {
+    return 'Mật khẩu mới phải khác mật khẩu hiện tại.';
+  }
+  if (lower.includes('auth session missing') || lower.includes('expired')) {
+    return 'Link đặt lại mật khẩu đã hết hạn. Vui lòng yêu cầu gửi lại email mới.';
+  }
   if (lower.includes('rate limit') || lower.includes('too many requests')) {
     return 'Bạn thao tác hơi nhanh. Vui lòng thử lại sau ít phút.';
   }
@@ -99,8 +129,10 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
   lastSyncedAt: null,
   syncError: null,
   modalOpen: false,
+  passwordRecoveryOpen: false,
 
   setModalOpen: (open) => set({ modalOpen: open }),
+  setPasswordRecoveryOpen: (open) => set({ passwordRecoveryOpen: open }),
 
   initAuth: () => {
     if (!isSupabaseConfigured || !supabase) {
@@ -153,6 +185,12 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
     window.addEventListener('focus', handleResume);
     document.addEventListener('visibilitychange', handleResume);
 
+    const hasRecoveryHash =
+      typeof window !== 'undefined' && window.location.hash.includes('type=recovery');
+    if (hasRecoveryHash) {
+      set({ passwordRecoveryOpen: true, modalOpen: true });
+    }
+
     void supabase.auth.getSession().then(({ data }) => {
       if (cancelled) return;
       const sessionUser = data.session?.user ?? null;
@@ -162,6 +200,10 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
         initialized: true,
         hasPendingOfflineChanges: hasPending,
       });
+      const metaName = extractDisplayName(sessionUser);
+      if (metaName) {
+        useStudyRoomStore.getState().setDisplayName(metaName);
+      }
       if (sessionUser) {
         void get().pullFromCloud(sessionUser.id);
       }
@@ -173,6 +215,11 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
       const prevUserId = get().user?.id;
       set({ user: nextUser, initialized: true });
 
+      if (event === 'PASSWORD_RECOVERY') {
+        set({ passwordRecoveryOpen: true, modalOpen: true });
+        return;
+      }
+
       if (event === 'SIGNED_OUT' || !nextUser) {
         if (syncTimer !== null) {
           window.clearTimeout(syncTimer);
@@ -183,8 +230,14 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
           hasPendingOfflineChanges: false,
           syncError: null,
           lastSyncedAt: null,
+          passwordRecoveryOpen: false,
         });
         return;
+      }
+
+      const metaName = extractDisplayName(nextUser);
+      if (metaName && (event === 'SIGNED_IN' || event === 'USER_UPDATED')) {
+        useStudyRoomStore.getState().setDisplayName(metaName);
       }
 
       if (event === 'SIGNED_IN' && nextUser.id !== prevUserId) {
@@ -222,11 +275,15 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
       return { ok: false, error: mapAuthErrorVi(error?.message ?? 'Đăng nhập thất bại.') };
     }
     set({ user: data.user, syncError: null });
+    const metaName = extractDisplayName(data.user);
+    if (metaName) {
+      useStudyRoomStore.getState().setDisplayName(metaName);
+    }
     await get().pullFromCloud(data.user.id);
     return { ok: true };
   },
 
-  signUp: async (email, password) => {
+  signUp: async (email, password, displayName) => {
     if (!supabase) {
       return { ok: false, error: 'Chưa cấu hình kết nối Supabase.' };
     }
@@ -260,7 +317,78 @@ export const useAuthStore = create<AuthStoreState>()((set, get) => ({
     }
 
     set({ user: signInData.user, syncError: null });
+    if (displayName && displayName.trim()) {
+      await get().updateDisplayName(displayName);
+    }
     await get().pullFromCloud(signInData.user.id);
+    return { ok: true };
+  },
+
+  requestPasswordReset: async (email) => {
+    if (!supabase) {
+      return { ok: false, error: 'Chưa cấu hình kết nối Supabase.' };
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
+      return { ok: false, error: 'Vui lòng nhập email đã đăng ký.' };
+    }
+    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: getPasswordResetRedirectUrl(),
+    });
+    if (error) {
+      return { ok: false, error: mapAuthErrorVi(error.message) };
+    }
+    return { ok: true };
+  },
+
+  updatePassword: async (newPassword) => {
+    if (!supabase) {
+      return { ok: false, error: 'Chưa cấu hình kết nối Supabase.' };
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return { ok: false, error: 'Mật khẩu mới cần tối thiểu 6 ký tự.' };
+    }
+    const { data, error } = await supabase.auth.updateUser({ password: newPassword });
+    if (error) {
+      return { ok: false, error: mapAuthErrorVi(error.message) };
+    }
+    set({
+      user: data.user ?? get().user,
+      passwordRecoveryOpen: false,
+    });
+    if (
+      typeof window !== 'undefined' &&
+      (window.location.hash.includes('type=recovery') ||
+        window.location.hash.includes('access_token='))
+    ) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
+    return { ok: true };
+  },
+
+  updateDisplayName: async (rawName) => {
+    const cleanName = rawName.trim().slice(0, 24);
+    if (!cleanName) {
+      return { ok: false, error: 'Vui lòng nhập tên hiển thị.' };
+    }
+
+    // Immediately update localStorage + live Study Room Presence/Broadcast (0ms)
+    useStudyRoomStore.getState().setDisplayName(cleanName);
+
+    const currentUser = get().user;
+    if (!supabase || !currentUser || !isOnline()) {
+      return { ok: true };
+    }
+
+    const { data, error } = await supabase.auth.updateUser({
+      data: { display_name: cleanName },
+    });
+    if (error) {
+      return { ok: false, error: mapAuthErrorVi(error.message) };
+    }
+    if (data.user) {
+      set({ user: data.user });
+    }
     return { ok: true };
   },
 

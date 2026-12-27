@@ -22,6 +22,7 @@ import {
 import { useThemeStore } from '../stores/useThemeStore';
 import { ALL_CHANNEL_IDS, useAudioStore } from '../stores/useAudioStore';
 import { useAuthStore } from '../stores/useAuthStore';
+import { useStudyRoomStore } from '../stores/useStudyRoomStore';
 import { exportBackupJson, importBackupJson } from '../utils/backup';
 import { BRAND } from '../constants/brand';
 import { GlidingHighlightGroup } from './UI/GlidingHighlightGroup';
@@ -46,6 +47,7 @@ export function Header() {
   const isEngineActive = useAudioStore((s) => s.isEngineActive);
   const toggleMute = useAudioStore((s) => s.toggleMute);
   const playingYoutubeId = useAudioStore((s) => s.playingYoutubeId);
+  const quickPlayTrack = useAudioStore((s) => s.quickPlayTrack);
   const youtubeMuted = useAudioStore((s) => s.youtubeMuted);
   const toggleYoutubeMute = useAudioStore((s) => s.toggleYoutubeMute);
   const channels = useAudioStore((s) => s.channels);
@@ -53,10 +55,16 @@ export function Header() {
   const toggleRainVisual = useAudioStore((s) => s.toggleRainVisual);
 
   const user = useAuthStore((s) => s.user);
+  const studyDisplayName = useStudyRoomStore((s) => s.displayName);
   const syncStatus = useAuthStore((s) => s.syncStatus);
   const hasPendingOfflineChanges = useAuthStore((s) => s.hasPendingOfflineChanges);
   const setAuthModalOpen = useAuthStore((s) => s.setModalOpen);
-  const shortUserLabel = user?.email ? user.email.split('@')[0] : '';
+  const metaName =
+    typeof user?.user_metadata?.display_name === 'string'
+      ? user.user_metadata.display_name.trim()
+      : '';
+  const shortUserLabel =
+    metaName || studyDisplayName.trim() || (user?.email ? user.email.split('@')[0] : '');
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -203,7 +211,7 @@ export function Header() {
           <span className="hidden sm:inline">{isMuted ? 'Tắt nền' : 'Âm nền'}</span>
         </button>
 
-        {playingYoutubeId && (
+        {(playingYoutubeId || quickPlayTrack) && (
           <button
             type="button"
             onClick={toggleYoutubeMute}

@@ -4,16 +4,19 @@ import {
   Copy,
   DoorOpen,
   MessageCircle,
+  Pencil,
   SendHorizontal,
   Users,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import {
   generateRoomCode,
   normalizeRoomCode,
   useStudyRoomStore,
 } from '../../stores/useStudyRoomStore';
+import { useAuthStore } from '../../stores/useAuthStore';
 import { formatDurationVi, formatTimer } from '../../utils/format';
 
 const QUICK_CHEERS = [
@@ -54,10 +57,20 @@ export function StudyRoomPanel() {
 
   const [codeInput, setCodeInput] = useState('');
   const [nameDraft, setNameDraft] = useState(displayName);
+  const [editingName, setEditingName] = useState(false);
+  const [renameDraft, setRenameDraft] = useState(displayName);
   const [chatInput, setChatInput] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const chatListRef = useRef<HTMLDivElement | null>(null);
+
+  // Keep local name drafts synced when displayName updates from Account modal / Supabase
+  useEffect(() => {
+    setNameDraft(displayName);
+    if (!editingName) {
+      setRenameDraft(displayName);
+    }
+  }, [displayName, editingName]);
 
   // Auto-fill room code from URL query `?room=CODE`
   useEffect(() => {
@@ -107,16 +120,36 @@ export function StudyRoomPanel() {
     (m) => m.mode === 'focus' && m.status === 'running',
   ).length;
 
+  const handleSaveInlineRename = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const trimmed = renameDraft.trim().slice(0, 24);
+    if (!trimmed) {
+      setEditingName(false);
+      setRenameDraft(displayName);
+      return;
+    }
+    setEditingName(false);
+    void useAuthStore.getState().updateDisplayName(trimmed);
+  };
+
   const handleCreateRoom = () => {
     const code = generateRoomCode();
-    setDisplayName(nameDraft);
+    if (nameDraft.trim()) {
+      void useAuthStore.getState().updateDisplayName(nameDraft);
+    } else {
+      setDisplayName(nameDraft);
+    }
     joinRoom(code, nameDraft);
   };
 
   const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!codeInput.trim()) return;
-    setDisplayName(nameDraft);
+    if (nameDraft.trim()) {
+      void useAuthStore.getState().updateDisplayName(nameDraft);
+    } else {
+      setDisplayName(nameDraft);
+    }
     joinRoom(codeInput, nameDraft);
   };
 
@@ -343,9 +376,70 @@ export function StudyRoomPanel() {
                                   : 'var(--text-muted)',
                         }}
                       />
-                      <span className="truncate text-xs sm:text-sm font-medium text-[var(--text-primary)]">
-                        {m.name} {isSelf ? '(bạn)' : ''}
-                      </span>
+                      {isSelf && editingName ? (
+                        <form
+                          onSubmit={handleSaveInlineRename}
+                          className="flex items-center gap-1 min-w-0"
+                        >
+                          <input
+                            type="text"
+                            data-testid="study-room-rename-input"
+                            autoFocus
+                            maxLength={24}
+                            value={renameDraft}
+                            onChange={(e) => setRenameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                setEditingName(false);
+                                setRenameDraft(displayName);
+                              }
+                            }}
+                            placeholder="Tên của bạn..."
+                            aria-label="Tên hiển thị mới"
+                            className="h-7 w-32 sm:w-40 rounded-lg border border-[var(--accent-primary)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-primary)] focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            data-testid="study-room-rename-save"
+                            aria-label="Lưu tên hiển thị"
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-primary)] text-[var(--accent-primary-contrast)] hover:opacity-90 cursor-pointer"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingName(false);
+                              setRenameDraft(displayName);
+                            }}
+                            aria-label="Hủy đổi tên"
+                            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <span className="truncate text-xs sm:text-sm font-medium text-[var(--text-primary)]">
+                            {m.name} {isSelf ? '(bạn)' : ''}
+                          </span>
+                          {isSelf && (
+                            <button
+                              type="button"
+                              data-testid="study-room-rename-btn"
+                              onClick={() => {
+                                setRenameDraft(displayName || m.name);
+                                setEditingName(true);
+                              }}
+                              aria-label="Đổi tên hiển thị"
+                              title="Đổi tên hiển thị"
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3" strokeWidth={1.9} />
+                            </button>
+                          )}
+                        </>
+                      )}
                       {m.todayFocusMinutes > 0 && (
                         <span className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
                           Hôm nay {formatDurationVi(m.todayFocusMinutes)}
