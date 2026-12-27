@@ -77,6 +77,7 @@ interface AudioStoreState {
   sleepEndTime: number | null;
   sleepMinutes: number | null;
   playingYoutubeId: string | null;
+  quickPlayTrack: YoutubeTrack | null;
 
   toggleChannel: (id: SoundChannelId) => void;
   setChannelVolume: (id: SoundChannelId, volume: number) => void;
@@ -100,6 +101,7 @@ interface AudioStoreState {
   updateYoutubeTrackTitle: (id: string, title: string) => void;
   removeYoutubeTrack: (id: string) => void;
   playYoutubeTrack: (id: string | null) => void;
+  playQuickYoutubeTrack: (track: YoutubeTrack | null) => void;
 }
 
 function anyChannelEnabled(channels: Record<SoundChannelId, SoundChannelState>): boolean {
@@ -153,6 +155,7 @@ export const useAudioStore = create<AudioStoreState>()(
       sleepEndTime: null,
       sleepMinutes: null,
       playingYoutubeId: null,
+      quickPlayTrack: null,
 
       toggleChannel: (id) => {
         const current = get();
@@ -364,7 +367,7 @@ export const useAudioStore = create<AudioStoreState>()(
             (parsed.playlistId && t.playlistId === parsed.playlistId && !parsed.videoId && !t.videoId),
         );
         if (existing) {
-          set({ playingYoutubeId: existing.id });
+          set({ playingYoutubeId: existing.id, quickPlayTrack: null });
           return { ok: true, id: existing.id, normalizedUrl: existing.url };
         }
 
@@ -383,6 +386,7 @@ export const useAudioStore = create<AudioStoreState>()(
         set({
           youtubeTracks: [track, ...current.youtubeTracks],
           playingYoutubeId: id,
+          quickPlayTrack: null,
           updatedAt: Date.now(),
         });
         emitAudioDirty();
@@ -410,7 +414,22 @@ export const useAudioStore = create<AudioStoreState>()(
         emitAudioDirty();
       },
 
-      playYoutubeTrack: (id) => set({ playingYoutubeId: id }),
+      playYoutubeTrack: (id) => set({ playingYoutubeId: id, quickPlayTrack: null }),
+
+      playQuickYoutubeTrack: (track) => {
+        if (!track) {
+          set({ quickPlayTrack: null });
+          return;
+        }
+        const existing = get().youtubeTracks.find(
+          (t) => track.videoId && t.videoId === track.videoId && !t.playlistId,
+        );
+        if (existing) {
+          set({ playingYoutubeId: existing.id, quickPlayTrack: null });
+          return;
+        }
+        set({ playingYoutubeId: null, quickPlayTrack: track });
+      },
     }),
     {
       name: 'focus-room:audio',
@@ -464,6 +483,7 @@ export const useAudioStore = create<AudioStoreState>()(
           sleepEndTime: null,
           sleepMinutes: null,
           playingYoutubeId: null,
+          quickPlayTrack: null,
         };
       },
     },

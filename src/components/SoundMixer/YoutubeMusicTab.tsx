@@ -1,24 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookmarkCheck,
+  BookmarkPlus,
   ChevronDown,
   ChevronUp,
   ExternalLink,
   ListMusic,
+  Loader2,
   Music2,
   Play,
-  Plus,
+  Search,
   Square,
   Trash2,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { useAudioStore } from '../../stores/useAudioStore';
 import {
   buildYoutubeEmbedUrl,
   fetchYoutubeTitle,
   isEmbeddablePlaylistId,
+  parseYoutubeUrl,
+  searchYoutubeMusic,
   sendYoutubeCommand,
   subscribeYoutubeListening,
+  type YoutubeSearchResult,
 } from '../../utils/youtube';
 import { AnimatedList } from '../UI/AnimatedList';
 
@@ -35,9 +42,27 @@ const EMBED_ERROR_MESSAGES: Record<number, string> = {
   153: 'Trình duyệt chặn nguồn phát nhúng YouTube.',
 };
 
+const QUICK_SUGGESTIONS = [
+  'Lofi học bài',
+  'Piano nhẹ nhàng',
+  'Nhạc không lời',
+  'Acoustic chill',
+];
+
+function toQuickTrack(item: YoutubeSearchResult) {
+  return {
+    id: `quick-${item.videoId}`,
+    title: item.title,
+    url: item.url,
+    videoId: item.videoId,
+    addedAt: Date.now(),
+  };
+}
+
 export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
   const youtubeTracks = useAudioStore((s) => s.youtubeTracks);
   const playingYoutubeId = useAudioStore((s) => s.playingYoutubeId);
+  const quickPlayTrack = useAudioStore((s) => s.quickPlayTrack);
   const youtubeMuted = useAudioStore((s) => s.youtubeMuted);
   const youtubeVolume = useAudioStore((s) => s.youtubeVolume);
 
@@ -45,30 +70,71 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
   const updateYoutubeTrackTitle = useAudioStore((s) => s.updateYoutubeTrackTitle);
   const removeYoutubeTrack = useAudioStore((s) => s.removeYoutubeTrack);
   const playYoutubeTrack = useAudioStore((s) => s.playYoutubeTrack);
+  const playQuickYoutubeTrack = useAudioStore((s) => s.playQuickYoutubeTrack);
   const toggleYoutubeMute = useAudioStore((s) => s.toggleYoutubeMute);
   const setYoutubeVolume = useAudioStore((s) => s.setYoutubeVolume);
 
-  const [urlInput, setUrlInput] = useState('');
-  const [titleInput, setTitleInput] = useState('');
+  const [queryInput, setQueryInput] = useState('');
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<YoutubeSearchResult[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [playerErrorCode, setPlayerErrorCode] = useState<number | null>(null);
   const [collapsedVideo, setCollapsedVideo] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const didMountAudioSync = useRef(false);
+  const autoSkipCountRef = useRef(0);
+  const lastSearchIdRef = useRef(0);
 
   const activeTrack = playingYoutubeId
     ? youtubeTracks.find((t) => t.id === playingYoutubeId) ?? null
-    : null;
+    : quickPlayTrack;
+
+  const isQuickTrackUnsaved = Boolean(!playingYoutubeId && quickPlayTrack);
   const embedUrl = activeTrack ? buildYoutubeEmbedUrl(activeTrack, true) : null;
   const activeHasValidPlaylist = Boolean(
     activeTrack && isEmbeddablePlaylistId(activeTrack.playlistId),
   );
+  const isUrlInput = useMemo(() => Boolean(parseYoutubeUrl(queryInput)), [queryInput]);
+
+  const savedVideoIds = useMemo(() => {
+    const set = new Set<string>();
+    youtubeTracks.forEach((t) => {
+      if (t.videoId) set.add(t.videoId);
+    });
+    return set;
+  }, [youtubeTracks]);
+
+  const stopAllMusic = () => {
+    playYoutubeTrack(null);
+    playQuickYoutubeTrack(null);
+    setInfoMsg(null);
+    setPlayerErrorCode(null);
+  };
 
   // Reset embed error when switching tracks
   useEffect(() => {
     setPlayerErrorCode(null);
-  }, [playingYoutubeId]);
+  }, [activeTrack?.id, activeTrack?.videoId]);
+
+  // Auto-skip to next search result if a track is blocked from embedding (error 101 / 150)
+  useEffect(() => {
+    if (playerErrorCode !== 101 && playerErrorCode !== 150) return;
+    if (!activeTrack?.videoId || searchResults.length <= 1) return;
+    if (autoSkipCountRef.current >= 2) return;
+
+    const currentIdx = searchResults.findIndex((r) => r.videoId === activeTrack.videoId);
+    if (currentIdx === -1) return;
+
+    const nextIdx = (currentIdx + 1) % searchResults.length;
+    if (nextIdx === currentIdx) return;
+
+    autoSkipCountRef.current += 1;
+    setPlayerErrorCode(null);
+    setInfoMsg('Bài đầu bị chặn phát nhúng — đã tự chuyển sang bản khác.');
+    playQuickYoutubeTrack(toQuickTrack(searchResults[nextIdx]));
+  }, [playerErrorCode, activeTrack?.videoId, searchResults, playQuickYoutubeTrack]);
 
   // Push mute/volume ONLY when user explicitly changes them (avoid un-gestured unMute on mount)
   useEffect(() => {
@@ -115,7 +181,6 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
           parsed.info.playerState === 0 &&
           !activeHasValidPlaylist
         ) {
-          // Reliably loop single videos instead of stopping on a black screen
           sendYoutubeCommand(iframeRef.current, 'playVideo');
         }
       } catch {
@@ -135,27 +200,83 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
     }
   };
 
-  const handleAdd = (e: React.FormEvent) => {
-    e.preventDefault();
+  const runSearch = async (rawQuery: string) => {
+    const trimmed = rawQuery.trim();
+    if (!trimmed) return;
+
     setErrorMsg(null);
-    const trimmedUrl = urlInput.trim();
-    const trimmedTitle = titleInput.trim();
-    const res = addYoutubeTrack(trimmedUrl, trimmedTitle || undefined);
-    if (!res.ok) {
-      setErrorMsg(res.error);
-      return;
+    setInfoMsg(null);
+    setIsSearching(true);
+    const searchToken = ++lastSearchIdRef.current;
+
+    try {
+      const results = await searchYoutubeMusic(trimmed);
+      if (searchToken !== lastSearchIdRef.current) return;
+
+      if (results.length === 0) {
+        setSearchResults([]);
+        setErrorMsg('Không tìm thấy bài phù hợp. Bạn thử đổi từ khóa ngắn hơn nhé.');
+        return;
+      }
+
+      setSearchResults(results);
+      autoSkipCountRef.current = 0;
+      setCollapsedVideo(false);
+      // Automatically start playing result #1
+      playQuickYoutubeTrack(toQuickTrack(results[0]));
+    } catch (err) {
+      if (searchToken !== lastSearchIdRef.current) return;
+      setErrorMsg(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Không tìm được nhạc lúc này. Bạn thử lại hoặc dán link YouTube nhé.',
+      );
+    } finally {
+      if (searchToken === lastSearchIdRef.current) {
+        setIsSearching(false);
+      }
     }
+  };
 
-    setUrlInput('');
-    setTitleInput('');
-    setCollapsedVideo(false);
+  const handleSmartSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = queryInput.trim();
+    if (!trimmed) return;
 
-    if (!trimmedTitle) {
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    if (parseYoutubeUrl(trimmed)) {
+      const res = addYoutubeTrack(trimmed);
+      if (!res.ok) {
+        setErrorMsg(res.error);
+        return;
+      }
+      setQueryInput('');
+      setSearchResults([]);
+      setCollapsedVideo(false);
+      autoSkipCountRef.current = 0;
+
       void fetchYoutubeTitle(res.normalizedUrl).then((fetched) => {
         if (fetched) {
           updateYoutubeTrackTitle(res.id, fetched);
         }
       });
+      return;
+    }
+
+    await runSearch(trimmed);
+  };
+
+  const handleSuggestionClick = (keyword: string) => {
+    setQueryInput(keyword);
+    void runSearch(keyword);
+  };
+
+  const handleSaveTrack = (item: { url: string; title: string }) => {
+    const res = addYoutubeTrack(item.url, item.title);
+    if (res.ok) {
+      setInfoMsg(`Đã lưu "${item.title}" vào danh sách.`);
     }
   };
 
@@ -163,50 +284,191 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
 
   return (
     <div className={isTabVisible ? 'mt-4 space-y-3.5' : 'mt-3'}>
-      {/* Add URL Form (only visible on YouTube tab) */}
+      {/* Smart Search-or-Link Form (only visible on music tab) */}
       <div className={isTabVisible ? 'space-y-3.5' : 'hidden'}>
         <form
-          onSubmit={handleAdd}
-          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-3 space-y-2"
+          onSubmit={(e) => void handleSmartSubmit(e)}
+          className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/65 p-3 space-y-2.5"
         >
-          <input
-            type="text"
-            value={urlInput}
-            onChange={(e) => {
-              setUrlInput(e.target.value);
-              if (errorMsg) setErrorMsg(null);
-            }}
-            placeholder="Dán link YouTube (video hoặc playlist)..."
-            aria-label="Link nhạc YouTube"
-            className="h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
-          />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1 min-w-0">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                data-testid="music-smart-input"
+                value={queryInput}
+                onChange={(e) => {
+                  setQueryInput(e.target.value);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                placeholder="Nhập tên bài hát, ca sĩ hoặc dán link YouTube..."
+                aria-label="Tìm tên nhạc hoặc dán link YouTube"
+                className="min-h-[44px] sm:min-h-0 sm:h-10 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] pl-8 pr-8 text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
+              />
+              {queryInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQueryInput('');
+                    setErrorMsg(null);
+                  }}
+                  aria-label="Xóa ô tìm kiếm"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
 
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={titleInput}
-              onChange={(e) => setTitleInput(e.target.value)}
-              placeholder="Tên gợi nhớ (tùy chọn)..."
-              aria-label="Tên bài nhạc YouTube"
-              maxLength={80}
-              className="h-9 flex-1 min-w-0 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent-primary)] focus:outline-none"
-            />
             <button
               type="submit"
-              disabled={!urlInput.trim()}
-              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl bg-[var(--accent-primary)] px-3 text-xs font-semibold text-[var(--accent-primary-contrast)] hover:opacity-90 disabled:opacity-40 transition-opacity cursor-pointer"
+              data-testid="music-smart-submit"
+              disabled={!queryInput.trim() || isSearching}
+              className="inline-flex min-h-[44px] sm:min-h-0 sm:h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3.5 text-xs font-semibold text-[var(--accent-primary-contrast)] hover:opacity-90 disabled:opacity-40 transition-opacity cursor-pointer"
             >
-              <Plus className="h-3.5 w-3.5" strokeWidth={2.3} />
-              <span>Thêm nhạc</span>
+              {isSearching ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Đang tìm...</span>
+                </>
+              ) : isUrlInput ? (
+                <>
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>Phát link</span>
+                </>
+              ) : (
+                <>
+                  <Search className="h-3.5 w-3.5" />
+                  <span>Tìm &amp; phát</span>
+                </>
+              )}
             </button>
           </div>
+
+          {searchResults.length === 0 && !isSearching && (
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_SUGGESTIONS.map((keyword) => (
+                <button
+                  key={keyword}
+                  type="button"
+                  onClick={() => handleSuggestionClick(keyword)}
+                  className="inline-flex min-h-[34px] sm:min-h-0 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--accent-primary)]/45 hover:text-[var(--accent-primary)] transition-colors cursor-pointer"
+                >
+                  {keyword}
+                </button>
+              ))}
+            </div>
+          )}
 
           {errorMsg && (
             <p role="alert" className="text-[11px] font-medium text-[var(--accent-danger)]">
               {errorMsg}
             </p>
           )}
+
+          {infoMsg && (
+            <p role="status" className="text-[11px] font-medium text-[var(--accent-secondary)]">
+              {infoMsg}
+            </p>
+          )}
         </form>
+
+        {/* Search Results List */}
+        {searchResults.length > 0 && (
+          <div
+            data-testid="music-search-results"
+            className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/55 p-2.5 space-y-2"
+          >
+            <div className="flex items-center justify-between px-1">
+              <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                Kết quả tìm kiếm ({searchResults.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setSearchResults([])}
+                className="text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                Đóng
+              </button>
+            </div>
+
+            <div className="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
+              {searchResults.map((item) => {
+                const isPlaying = activeTrack?.videoId === item.videoId;
+                const isSaved = savedVideoIds.has(item.videoId);
+                return (
+                  <div
+                    key={item.videoId}
+                    data-testid="music-search-item"
+                    className={`flex items-center gap-2 rounded-xl border p-1.5 transition-colors ${
+                      isPlaying
+                        ? 'border-[var(--accent-primary)]/50 bg-[var(--accent-primary-soft)]/55'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:bg-[var(--bg-hover)]/70'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        autoSkipCountRef.current = 0;
+                        setPlayerErrorCode(null);
+                        setInfoMsg(null);
+                        setCollapsedVideo(false);
+                        playQuickYoutubeTrack(toQuickTrack(item));
+                      }}
+                      className="flex flex-1 items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                    >
+                      <div className="relative h-9 w-16 shrink-0 overflow-hidden rounded-lg bg-black">
+                        <img
+                          src={item.thumbnail}
+                          alt={item.title}
+                          loading="lazy"
+                          className="h-full w-full object-cover"
+                        />
+                        {isPlaying && (
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/45">
+                            <span className="h-2 w-2 rounded-full bg-[var(--accent-primary)] animate-pulse" />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-medium text-[var(--text-primary)]">
+                          {item.title}
+                        </p>
+                        <p className="truncate text-[10px] text-[var(--text-muted)]">
+                          {item.author}
+                          {item.duration ? ` • ${item.duration}` : ''}
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleSaveTrack(item)}
+                      disabled={isSaved}
+                      aria-label={isSaved ? `Đã lưu ${item.title}` : `Lưu ${item.title}`}
+                      title={isSaved ? 'Đã có trong danh sách đã lưu' : 'Lưu vào danh sách'}
+                      className={`flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                        isSaved
+                          ? 'border-[var(--accent-secondary)]/35 bg-[var(--accent-secondary-soft)] text-[var(--accent-secondary)] cursor-default'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:border-[var(--accent-primary)]/45 hover:text-[var(--accent-primary)] cursor-pointer'
+                      }`}
+                    >
+                      {isSaved ? (
+                        <BookmarkCheck className="h-3.5 w-3.5" />
+                      ) : (
+                        <BookmarkPlus className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Full-tab player header + independent mute/volume controls */}
         {activeTrack && embedUrl ? (
@@ -227,6 +489,19 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                {isQuickTrackUnsaved && (
+                  <button
+                    type="button"
+                    onClick={() => handleSaveTrack(activeTrack)}
+                    aria-label="Lưu bài đang phát vào danh sách"
+                    title="Lưu vào danh sách đã lưu"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--accent-primary)]/40 bg-[var(--accent-primary-soft)] px-2 text-[11px] font-medium text-[var(--accent-primary)] hover:opacity-90 cursor-pointer"
+                  >
+                    <BookmarkPlus className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Lưu</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setCollapsedVideo((v) => !v)}
@@ -249,8 +524,8 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
 
                 <button
                   type="button"
-                  onClick={() => playYoutubeTrack(null)}
-                  aria-label="Dừng phát YouTube"
+                  onClick={stopAllMusic}
+                  aria-label="Dừng phát nhạc"
                   title="Dừng phát"
                   className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)] hover:opacity-90 cursor-pointer"
                 >
@@ -301,8 +576,7 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--accent-danger)]/40 bg-[var(--accent-danger-soft)] px-2.5 py-2 text-[11px] text-[var(--accent-danger)]"
               >
                 <span>
-                  {EMBED_ERROR_MESSAGES[playerErrorCode] ??
-                    'Không thể phát nhúng video này.'}
+                  {EMBED_ERROR_MESSAGES[playerErrorCode] ?? 'Không thể phát nhúng video này.'}
                 </span>
                 <a
                   href={activeTrack.url}
@@ -318,7 +592,7 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
           </div>
         ) : (
           <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-elevated)]/30 px-4 py-4 text-center text-xs text-[var(--text-muted)]">
-            Chọn một bài bên dưới hoặc dán link YouTube mới để vừa nghe nhạc vừa mix với âm thanh nền.
+            Gõ tên bài hát, chọn gợi ý nhanh hoặc dán link YouTube để phát ngay cùng âm thanh nền.
           </div>
         )}
       </div>
@@ -399,8 +673,8 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
 
               <button
                 type="button"
-                onClick={() => playYoutubeTrack(null)}
-                aria-label="Dừng phát YouTube"
+                onClick={stopAllMusic}
+                aria-label="Dừng phát nhạc"
                 title="Dừng phát"
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--accent-danger)]/35 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)] cursor-pointer"
               >
@@ -411,23 +685,25 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
         </div>
       )}
 
-      {/* Subtle hint & Saved YouTube tracks list (only visible on YouTube tab) */}
+      {/* Subtle hint & Saved tracks list (only visible on music tab) */}
       <div className={isTabVisible ? 'space-y-3' : 'hidden'}>
         {activeTrack && (
           <p className="text-[11px] leading-snug text-[var(--text-muted)]">
-            Mẹo: Nên dùng link video đơn hoặc playlist công khai (tránh link Mix/Radio tự tạo). Nếu trình duyệt chặn tự phát, bấm <span className="font-semibold text-[var(--text-secondary)]">▶</span> trên khung video 1 lần.
+            Mẹo: Nếu bài đang phát bị chủ kênh chặn nhúng, bấm sang bản Audio/Lyric khác trong kết quả tìm kiếm hoặc bấm <span className="font-semibold text-[var(--text-secondary)]">▶</span> trên khung video nếu trình duyệt chặn tự phát.
           </p>
         )}
 
         <div>
           <div className="mb-2 flex items-center justify-between text-xs text-[var(--text-secondary)]">
-            <span className="font-medium">Danh sách đã lưu ({youtubeTracks.length})</span>
+            <span className="font-medium" data-testid="saved-tracks-heading">
+              Danh sách đã lưu ({youtubeTracks.length})
+            </span>
             <span className="text-[11px] text-[var(--text-muted)]">Lưu theo máy / tài khoản</span>
           </div>
 
           {youtubeTracks.length === 0 ? (
             <p className="rounded-xl border border-dashed border-[var(--border-subtle)] px-3 py-5 text-center text-xs text-[var(--text-muted)]">
-              Chưa có bài nhạc nào. Hãy dán link YouTube ở ô phía trên nhé.
+              Chưa có bài nhạc đã lưu. Hãy tìm tên bài hát hoặc dán link ở ô phía trên nhé.
             </p>
           ) : (
             <AnimatedList
@@ -439,7 +715,7 @@ export function YoutubeMusicTab({ isTabVisible }: YoutubeMusicTabProps) {
               maxHeightClassName="max-h-[240px]"
               listClassName="space-y-2 py-0.5"
               gliderBorderRadius="14px"
-              ariaLabel="Danh sách nhạc YouTube đã lưu"
+              ariaLabel="Danh sách nhạc đã lưu"
               onItemSelect={(track) =>
                 playYoutubeTrack(playingYoutubeId === track.id ? null : track.id)
               }

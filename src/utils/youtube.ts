@@ -6,6 +6,15 @@ export interface ParsedYoutube {
   normalizedUrl: string;
 }
 
+export interface YoutubeSearchResult {
+  videoId: string;
+  title: string;
+  author: string;
+  duration: string;
+  thumbnail: string;
+  url: string;
+}
+
 const VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 const PLAYLIST_ID_RE = /^[a-zA-Z0-9_-]{10,}$/;
 
@@ -190,5 +199,54 @@ export async function fetchYoutubeTitle(url: string): Promise<string | null> {
     return typeof data.title === 'string' && data.title.trim() ? data.title.trim() : null;
   } catch {
     return null;
+  }
+}
+
+const FALLBACK_SEARCH_ORIGIN = 'https://phong-hoc-nho-3107.vercel.app';
+
+/**
+ * Searches YouTube songs/videos via the app's Vercel serverless endpoint.
+ * Works across Vercel web, GitHub Pages, Electron `app://`, and local dev.
+ */
+export async function searchYoutubeMusic(query: string): Promise<YoutubeSearchResult[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const isVercelHost =
+    typeof window !== 'undefined' &&
+    window.location?.hostname?.endsWith('.vercel.app');
+  const baseUrl = isVercelHost
+    ? '/api/music-search'
+    : `${FALLBACK_SEARCH_ORIGIN}/api/music-search`;
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const res = await fetch(`${baseUrl}?q=${encodeURIComponent(trimmed)}`, {
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => null)) as {
+      results?: YoutubeSearchResult[];
+      error?: string;
+    } | null;
+
+    if (!res.ok) {
+      throw new Error(
+        data?.error || 'Không tìm được nhạc lúc này. Bạn thử lại hoặc dán link YouTube nhé.',
+      );
+    }
+
+    return Array.isArray(data?.results) ? data.results : [];
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Tìm kiếm quá lâu. Bạn kiểm tra mạng hoặc thử dán link YouTube nhé.');
+    }
+    if (err instanceof Error && err.message) {
+      throw err;
+    }
+    throw new Error('Không tìm được nhạc lúc này. Bạn thử lại hoặc dán link YouTube nhé.');
+  } finally {
+    window.clearTimeout(timeoutId);
   }
 }

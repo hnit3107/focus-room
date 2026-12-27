@@ -95,6 +95,7 @@ export function applyCloudSnapshot(raw: unknown): boolean {
       sleepEndTime: null,
       sleepMinutes: null,
       playingYoutubeId: null,
+      quickPlayTrack: null,
     };
     useAudioStore.setState(nextAudio);
     ambientAudioEngine.sync({
@@ -191,6 +192,7 @@ export function resetLocalStoresForSignOut(): void {
     sleepEndTime: null,
     sleepMinutes: null,
     playingYoutubeId: null,
+    quickPlayTrack: null,
   };
   useAudioStore.setState(cleanAudio);
   ambientAudioEngine.sync({

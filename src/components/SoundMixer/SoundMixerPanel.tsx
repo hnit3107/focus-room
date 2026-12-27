@@ -43,7 +43,9 @@ export function SoundMixerPanel() {
   const sleepEndTime = useAudioStore((s) => s.sleepEndTime);
   const sleepMinutes = useAudioStore((s) => s.sleepMinutes);
   const playingYoutubeId = useAudioStore((s) => s.playingYoutubeId);
+  const quickPlayTrack = useAudioStore((s) => s.quickPlayTrack);
   const youtubeMuted = useAudioStore((s) => s.youtubeMuted);
+  const hasActiveMusic = Boolean(playingYoutubeId || quickPlayTrack);
 
   const toggleChannel = useAudioStore((s) => s.toggleChannel);
   const setChannelVolume = useAudioStore((s) => s.setChannelVolume);
@@ -262,7 +264,7 @@ export function SoundMixerPanel() {
             className={`inline-flex min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:h-8 shrink-0 items-center justify-center gap-1 rounded-xl border px-2 text-xs font-medium transition-colors cursor-pointer ${
               youtubeMuted
                 ? 'border-[var(--accent-danger)]/45 bg-[var(--accent-danger-soft)] text-[var(--accent-danger)]'
-                : playingYoutubeId
+                : hasActiveMusic
                   ? 'border-[var(--accent-primary)]/40 bg-[var(--accent-primary-soft)] text-[var(--accent-primary)]'
                   : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
@@ -308,8 +310,8 @@ export function SoundMixerPanel() {
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
           }`}
         >
-          <span>Nhạc YouTube</span>
-          {playingYoutubeId && (
+          <span>Tìm &amp; phát nhạc</span>
+          {hasActiveMusic && (
             <span
               className="h-1.5 w-1.5 rounded-full bg-[var(--accent-primary)] animate-pulse"
               aria-hidden="true"
