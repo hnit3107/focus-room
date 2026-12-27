@@ -16,12 +16,12 @@ Mở trực tiếp trên trình duyệt (máy tính & điện thoại, không c�
 
 ---
 
-## Tải bản dùng thử cho Windows (v1.2.1)
+## Tải bản dùng thử cho Windows (v1.2.2)
 
 Tải trực tiếp tại trang **[GitHub Releases — Bản mới nhất](https://github.com/hnit3107/focus-room/releases/latest)**:
 
-- **Bản chạy ngay không cần cài (Portable):** `PhongHocNho-3107-ChayNgay-Portable-v1.2.1.zip`
-- **Bản cài đặt đầy đủ Windows (Setup):** `PhongHocNho-3107-CaiDat-Windows-v1.2.1.zip`
+- **Bản chạy ngay không cần cài (Portable):** `PhongHocNho-3107-ChayNgay-Portable-v1.2.2.zip`
+- **Bản cài đặt đầy đủ Windows (Setup):** `PhongHocNho-3107-CaiDat-Windows-v1.2.2.zip`
 
 > **Lưu ý Windows SmartScreen:** Vì đây là ứng dụng indie chưa mua chứng chỉ ký số thương mại, lần mở đầu Windows có thể hiện cảnh báo màu xanh. Bạn chỉ cần bấm **More info** (Thông tin thêm) → **Run anyway** (Vẫn chạy).
 
@@ -37,7 +37,7 @@ Tải trực tiếp tại trang **[GitHub Releases — Bản mới nhất](https
 - **Tìm & phát nhạc thông minh (không hiện video):** Gõ tên bài hát/ca sĩ hoặc dán link YouTube đều tự phát ngay với thẻ phát chỉ có âm thanh gọn nhẹ (ảnh bìa `48×48`, Phát/Tạm dừng, Lưu, Dừng & thanh âm lượng độc lập với âm thanh nền). Tự chuyển bài khác nếu bị chủ kênh chặn nhúng.
 - **Giấy note (Sticky Notes) & Sổ nháp:** 4 tông màu pastel, nghiêng tự nhiên, kéo-thả sắp xếp, ghim vào đồng hồ Pomodoro và tự hoàn thành khi xong đủ phiên.
 - **Nhật ký tập trung:** Biểu đồ 7/30 ngày, lịch ngày, heatmap 12 tuần, mục tiêu mỗi ngày và sao lưu JSON.
-- **Đồng bộ đám mây theo từng bản ghi (`updated_at`):** Không đăng nhập vẫn lưu đầy đủ trên máy. Khi đăng nhập, từng ghi chú, phiên học và cài đặt được đồng bộ & gộp độc lập qua Supabase (hỗ trợ học offline và tự đẩy khi có mạng lại).
+- **Đồng bộ đám mây theo từng bản ghi (`updated_at`):** Không đăng nhập vẫn lưu đầy đủ trên máy. Khi đăng nhập, từng ghi chú, phiên học và cài đặt được đồng bộ & gộp độc lập qua Supabase (hỗ trợ học offline và tự đẩy khi có mạng lại), kèm **đổi tên hiển thị** đồng bộ & **quên / đổi mật khẩu**.
 - **Chế độ Demo tách biệt:** Dữ liệu mẫu chỉ dùng xem thử biểu đồ, có nhãn rõ ràng, không cộng vào chuỗi ngày thật và không đẩy lên cloud.
 - **Phòng học chung & Chat Realtime (Supabase):** Tạo/vào phòng bằng mã hoặc link `?room=CODE`, hiển thị thời gian tập trung cá nhân của từng thành viên, đồng bộ 3 lớp chống mất trạng thái và trò chuyện trực tiếp trong phiên.
 - **Electron scheme cố định (`app://phonghocnho/`):** Dữ liệu cục bộ không phụ thuộc cổng mạng động khi mở lại ứng dụng Windows.
